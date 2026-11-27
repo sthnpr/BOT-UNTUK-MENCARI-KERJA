@@ -1,45 +1,49 @@
-:root {
-  /* Warm Editorial Surface Hierarchy */
-  --bg-canvas: #f7f6f2;
-  --bg-subtle: #efede7;
-  --bg-surface: #ffffff;
-  --bg-surface-hover: #fbfaf7;
-  --bg-sidebar: #f2f0ea;
-  --bg-console: #14191e;
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Refined Obsidian Dark Surfaces (Zero Purple) */
+  --bg-canvas: #0b0f13;
+  --bg-sidebar: #10151b;
+  --bg-surface: #151c24;
+  --bg-surface-hover: #1b242f;
+  --bg-subtle: #1d2632;
+  --bg-input: #0f141a;
+  --bg-topbar: rgba(11, 15, 19, 0.88);
+  --bg-console: #090c10;
 
   /* Typography Ink Hierarchy */
-  --ink-primary: #111827;
-  --ink-secondary: #4b5563;
-  --ink-muted: #6b7280;
-  --ink-faint: #9ca3af;
-  --ink-inverse: #f9fafb;
+  --ink-primary: #eef2f6;
+  --ink-secondary: #9aa7b8;
+  --ink-muted: #6e7c8e;
+  --ink-faint: #4c5868;
 
-  /* Borders & Dividers */
-  --border-hairline: rgba(17, 24, 39, 0.08);
-  --border-subtle: #e5e2da;
-  --border-strong: #d0ccc0;
+  /* Borders & Hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
-  /* Curated Primary Accent: Deep Forest Emerald */
-  --accent-primary: #0f766e;
-  --accent-primary-hover: #115e59;
-  --accent-primary-soft: #e6f4f1;
-  --accent-primary-ink: #0c544e;
+  /* Primary Accent: Crisp Emerald Teal */
+  --accent-primary: #14b8a6;
+  --accent-primary-hover: #0d9488;
+  --accent-primary-soft: rgba(20, 184, 166, 0.14);
+  --accent-primary-ink: #5eead4;
+  --accent-on-primary: #06211f;
 
-  /* Semantic Status Palette */
-  --status-success: #15803d;
-  --status-success-bg: #eaf7ef;
-  --status-warning: #b45309;
-  --status-warning-bg: #fef4e6;
-  --status-danger: #b91c1c;
-  --status-danger-bg: #fdecec;
-  --status-info: #1d4ed8;
-  --status-info-bg: #eef4ff;
+  /* Semantic Status */
+  --status-success: #4ade80;
+  --status-success-bg: rgba(34, 197, 94, 0.14);
+  --status-warning: #fbbf24;
+  --status-warning-bg: rgba(245, 158, 11, 0.14);
+  --status-danger: #f87171;
+  --status-danger-bg: rgba(239, 68, 68, 0.14);
+  --status-info: #60a5fa;
+  --status-info-bg: rgba(59, 130, 246, 0.14);
 
-  /* Elevation & Paper Depth */
-  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
-  --shadow-sm: 0 2px 6px rgba(17, 24, 39, 0.05), 0 1px 2px rgba(17, 24, 39, 0.03);
-  --shadow-md: 0 8px 24px rgba(17, 24, 39, 0.07), 0 2px 6px rgba(17, 24, 39, 0.04);
-  --shadow-paper: 0 12px 32px rgba(17, 24, 39, 0.08), 0 1px 3px rgba(17, 24, 39, 0.05);
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.34);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-paper: 0 14px 36px rgba(0, 0, 0, 0.45);
 
   /* Radii */
   --radius-sm: 6px;
@@ -56,4 +60,46 @@
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --duration-fast: 150ms;
   --duration-med: 240ms;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Warm Editorial Light Surfaces */
+  --bg-canvas: #f7f6f2;
+  --bg-sidebar: #f0eee8;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #faf9f6;
+  --bg-subtle: #eceae3;
+  --bg-input: #ffffff;
+  --bg-topbar: rgba(247, 246, 242, 0.88);
+  --bg-console: #14191e;
+
+  --ink-primary: #111827;
+  --ink-secondary: #4b5563;
+  --ink-muted: #6b7280;
+  --ink-faint: #9ca3af;
+
+  --border-subtle: #e4e1d8;
+  --border-strong: #cec9bc;
+
+  --accent-primary: #0f766e;
+  --accent-primary-hover: #115e59;
+  --accent-primary-soft: #e6f4f1;
+  --accent-primary-ink: #0c544e;
+  --accent-on-primary: #ffffff;
+
+  --status-success: #15803d;
+  --status-success-bg: #eaf7ef;
+  --status-warning: #b45309;
+  --status-warning-bg: #fef4e6;
+  --status-danger: #b91c1c;
+  --status-danger-bg: #fdecec;
+  --status-info: #1d4ed8;
+  --status-info-bg: #eef4ff;
+
+  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-sm: 0 2px 8px rgba(17, 24, 39, 0.06);
+  --shadow-md: 0 10px 28px rgba(17, 24, 39, 0.09);
+  --shadow-paper: 0 12px 32px rgba(17, 24, 39, 0.08), 0 1px 3px rgba(17, 24, 39, 0.05);
 }

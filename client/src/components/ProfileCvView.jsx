@@ -3,20 +3,21 @@ import { Upload, Plus, X, Save, Sparkles, FileCheck2, Trash2 } from 'lucide-reac
 import { api } from '../api/client.js';
 
 const PRESET_ROLES = [
+  'Geofisika / Geophysicist',
+  'Geologist / Geoscience',
+  'Mining Engineer',
+  'Petroleum Engineer',
+  'GIS Specialist',
+  'Civil Engineer',
+  'Mechanical Engineer',
+  'Electrical Engineer',
+  'HSE / Environmental',
+  'Data Analyst',
   'Software Engineer',
   'Backend Engineer',
-  'Frontend Engineer',
-  'Fullstack Developer',
-  'Mobile Developer',
-  'Data Analyst',
-  'Data Scientist',
-  'Product Manager',
-  'UI/UX Designer',
-  'DevOps Engineer',
-  'QA Engineer',
-  'Digital Marketing',
-  'Business Development',
   'Finance & Accounting',
+  'Digital Marketing',
+  'Legal Counsel',
   'HR & Talent Acquisition',
 ];
 

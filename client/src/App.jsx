@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Menu, RefreshCw, Play, X } from 'lucide-react';
+import { Menu, RefreshCw, Sun, Moon, X } from 'lucide-react';
 import { api } from './api/client.js';
 import Sidebar from './components/Sidebar.jsx';
 import OverviewView from './components/OverviewView.jsx';
@@ -9,34 +9,24 @@ import ApplicationsView from './components/ApplicationsView.jsx';
 import AutomationView from './components/AutomationView.jsx';
 import SettingsView from './components/SettingsView.jsx';
 
-const VIEW_HEADERS = {
-  overview: {
-    title: 'Pusat Kendali Pencari Kerja',
-    subtitle: 'Pantau kuota mingguan, antrian CV hasil poles AI, dan status bot 24/7 secara real-time.',
-  },
-  profile: {
-    title: 'Master CV & Target Pekerjaan',
-    subtitle: 'Unggah CV Anda sekali — tentukan bidang kerja dan lokasi di Indonesia atau remote.',
-  },
-  jobs: {
-    title: 'Eksplorasi Lowongan & Pencari Email HR',
-    subtitle: 'Gabungan lowongan LinkedIn Publik, job boards remote, Google Jobs Indonesia, dan import manual/CSV.',
-  },
-  applications: {
-    title: 'Studio Poles CV AI & Kirim Lamaran',
-    subtitle: 'Tinjau CV ATS khusus perusahaan tujuan, edit email HR, unduh PDF, atau kirim langsung 1 klik.',
-  },
-  automation: {
-    title: 'Jadwal Bot 24/7 & Auto-Apply',
-    subtitle: 'Atur pencarian non-stop 24 jam, 1x per minggu, atau konsisten 4x per minggu secara otomatis.',
-  },
-  settings: {
-    title: 'Integrasi AI (BYOK), Email SMTP & Notifikasi',
-    subtitle: 'Sambungkan API DeepSeek, Gemini, OpenAI, Groq, atau Claude beserta SMTP email Anda.',
-  },
+const VIEW_TITLES = {
+  overview: 'Beranda',
+  profile: '01 · CV & Bidang Kerja',
+  jobs: '02 · Cari Lowongan & Email HR',
+  applications: '03 · Poles CV AI & Kirim Lamaran',
+  automation: '04 · Jadwal Bot 24/7 & Auto-Apply',
+  settings: '05 · API AI & Email SMTP',
 };
 
 export default function App() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('lamarflow_theme') || 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
   const [activeTab, setActiveTab] = useState('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -48,15 +38,23 @@ export default function App() {
   const [runtime, setRuntime] = useState(null);
   const [logs, setLogs] = useState([]);
   const [selectedAppId, setSelectedAppId] = useState(null);
-  const [busyAction, setBusyAction] = useState('');
   const [toasts, setToasts] = useState([]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('lamarflow_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
 
   const notify = useCallback((message, type = 'info') => {
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4800);
+    }, 4500);
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -77,7 +75,7 @@ export default function App() {
       setRuntime(autoRes);
       setLogs(logRes.logs || []);
     } catch (err) {
-      notify(`Gagal memuat data dari server: ${err.message}`, 'error');
+      notify(`Gagal memuat data: ${err.message}`, 'error');
     }
   }, [notify]);
 
@@ -91,7 +89,6 @@ export default function App() {
     };
   }, [loadAll]);
 
-  // Live SSE subscription for real-time bot status & logs
   useEffect(() => {
     const es = new EventSource('/api/automation/stream');
 
@@ -100,7 +97,7 @@ export default function App() {
         const entry = JSON.parse(evt.data);
         setLogs((prev) => [entry, ...prev].slice(0, 100));
       } catch {
-        // ignore malformed frame
+        // ignore
       }
     });
 
@@ -124,40 +121,23 @@ export default function App() {
     try {
       await api.toggleAutomation(enabled);
       await loadAll();
-      notify(enabled ? 'Bot pencari kerja aktif sesuai jadwal.' : 'Bot pencari kerja dijeda.', enabled ? 'success' : 'info');
+      notify(enabled ? 'Bot aktif sesuai jadwal.' : 'Bot dijeda.', enabled ? 'success' : 'info');
     } catch (err) {
       notify(err.message, 'error');
     }
   };
 
   const handleRunCycle = async (skipSearch = false) => {
-    setBusyAction('cycle');
     try {
       const res = await api.runAutomationNow(skipSearch);
       await loadAll();
       const s = res.summary || {};
       notify(
-        `Siklus selesai: ${s.discoveredNew || 0} loker baru, ${s.tailoredCount || 0} CV dipoles AI, ${s.sentCount || 0} otomatis terkirim.`,
+        `Siklus selesai: ${s.discoveredNew || 0} loker baru, ${s.tailoredCount || 0} CV dipoles AI, ${s.sentCount || 0} terkirim.`,
         'success'
       );
     } catch (err) {
       notify(err.message, 'error');
-    } finally {
-      setBusyAction('');
-    }
-  };
-
-  const handleSeedDemo = async () => {
-    setBusyAction('demo');
-    try {
-      await api.seedDemoJobs();
-      await loadAll();
-      notify('Contoh lowongan pasar kerja Indonesia berhasil dimuat! Buka tab Cari Lowongan untuk mulai poles CV.', 'success');
-      setActiveTab('jobs');
-    } catch (err) {
-      notify(err.message, 'error');
-    } finally {
-      setBusyAction('');
     }
   };
 
@@ -171,7 +151,6 @@ export default function App() {
     setLogs([]);
   };
 
-  const headerInfo = VIEW_HEADERS[activeTab] || VIEW_HEADERS.overview;
   const counts = {
     jobs: jobs.length,
     ready: applications.filter((a) => a.status === 'ready_to_send').length,
@@ -191,7 +170,7 @@ export default function App() {
 
       {mobileMenuOpen && (
         <div
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.3)', zIndex: 40 }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 40 }}
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
@@ -207,10 +186,7 @@ export default function App() {
             >
               <Menu size={16} />
             </button>
-            <div>
-              <h1 style={{ fontSize: '1.22rem' }}>{headerInfo.title}</h1>
-              <div className="topbar__subtitle">{headerInfo.subtitle}</div>
-            </div>
+            <h1>{VIEW_TITLES[activeTab] || 'LamarFlow'}</h1>
           </div>
 
           <div className="topbar__actions">
@@ -220,18 +196,14 @@ export default function App() {
               </span>
             )}
             <button
-              id="topbar-run-bot-btn"
+              id="theme-toggle-btn"
               type="button"
-              className="btn btn--primary btn--sm"
-              disabled={busyAction === 'cycle' || runtime?.isRunning}
-              onClick={() => handleRunCycle(false)}
+              className="btn btn--secondary btn--sm"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              title={theme === 'dark' ? 'Ganti ke Light Mode' : 'Ganti ke Dark Mode'}
             >
-              {busyAction === 'cycle' || runtime?.isRunning ? (
-                <RefreshCw size={13} className="spin" />
-              ) : (
-                <Play size={13} />
-              )}
-              Scan & Poles AI
+              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+              {theme === 'dark' ? 'Light' : 'Dark'}
             </button>
           </div>
         </header>
@@ -244,10 +216,7 @@ export default function App() {
               runtime={runtime}
               applications={applications}
               logs={logs}
-              busyAction={busyAction}
               onNavigate={setActiveTab}
-              onRunCycle={handleRunCycle}
-              onSeedDemo={handleSeedDemo}
               onOpenApplication={handleOpenApplication}
             />
           )}
@@ -321,7 +290,7 @@ export default function App() {
               type="button"
               onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
               style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0 }}
-              aria-label="Tutup notifikasi"
+              aria-label="Tutup"
             >
               <X size={14} />
             </button>

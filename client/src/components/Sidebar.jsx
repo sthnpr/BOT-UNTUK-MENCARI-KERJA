@@ -1,21 +1,11 @@
-import {
-  LayoutDashboard,
-  FileUser,
-  BriefcaseBusiness,
-  Send,
-  Clock,
-  Sliders,
-  Play,
-  Pause,
-} from 'lucide-react';
+import { Home, Play, Pause } from 'lucide-react';
 
-const NAV_ITEMS = [
-  { id: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
-  { id: 'profile', label: 'CV & Target Kerja', icon: FileUser },
-  { id: 'jobs', label: 'Cari Lowongan', icon: BriefcaseBusiness, countKey: 'jobs' },
-  { id: 'applications', label: 'Siap Kirim & Lamaran', icon: Send, countKey: 'ready' },
-  { id: 'automation', label: 'Bot 24/7 & Jadwal', icon: Clock },
-  { id: 'settings', label: 'API AI & Email SMTP', icon: Sliders },
+const WORKFLOW_STEPS = [
+  { id: 'profile', step: '01', label: 'CV & Bidang Kerja' },
+  { id: 'jobs', step: '02', label: 'Cari Lowongan', countKey: 'jobs' },
+  { id: 'applications', step: '03', label: 'Poles CV & Kirim', countKey: 'ready' },
+  { id: 'automation', step: '04', label: 'Jadwal Bot 24/7' },
+  { id: 'settings', step: '05', label: 'API AI & Email' },
 ];
 
 export default function Sidebar({
@@ -36,13 +26,29 @@ export default function Sidebar({
         <div className="brand__mark" aria-hidden="true">LF</div>
         <div>
           <div className="brand__title">LamarFlow</div>
-          <div className="brand__sub">AI Job Hunter Indonesia</div>
+          <div className="brand__sub">AI Job Hunter</div>
         </div>
       </div>
 
       <nav className="nav-list">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
+        <button
+          id="nav-overview"
+          type="button"
+          className={`nav-item ${activeTab === 'overview' ? 'nav-item--active' : ''}`}
+          onClick={() => {
+            onSelectTab('overview');
+            onCloseMobile();
+          }}
+        >
+          <span className="nav-step-num">
+            <Home size={13} />
+          </span>
+          <span>Beranda</span>
+        </button>
+
+        <div className="nav-section-label">Alur Kerja (Urut)</div>
+
+        {WORKFLOW_STEPS.map((item) => {
           const badgeVal = item.countKey ? counts[item.countKey] : null;
           const active = activeTab === item.id;
           return (
@@ -56,7 +62,7 @@ export default function Sidebar({
                 onCloseMobile();
               }}
             >
-              <Icon size={17} strokeWidth={1.85} />
+              <span className="nav-step-num">{item.step}</span>
               <span>{item.label}</span>
               {badgeVal > 0 && <span className="nav-item__count">{badgeVal}</span>}
             </button>
@@ -70,17 +76,11 @@ export default function Sidebar({
             <span
               className={`status-dot ${isBusy ? 'status-dot--busy' : botEnabled ? 'status-dot--active' : ''}`}
             />
-            {isBusy ? 'Sedang Memindai' : botEnabled ? 'Bot Aktif' : 'Bot Nonaktif'}
+            {isBusy ? 'Memindai...' : botEnabled ? 'Bot Aktif' : 'Bot Nonaktif'}
           </span>
           <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
             {runtime?.quota?.sentThisWeek ?? 0}/{runtime?.quota?.weeklyQuota ?? 4} mg
           </span>
-        </div>
-
-        <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
-          {isBusy
-            ? runtime.currentStage
-            : runtime?.scheduleHuman || 'Atur jadwal 24/7 atau 4x per minggu'}
         </div>
 
         <button

@@ -4,19 +4,15 @@ import { fetchAllEnabledJobSources, parseJobFromUrl, getDemoIndonesiaJobs } from
 import { discoverHrEmailsForJob } from '../services/hrEmailFinder.js';
 import { upsertDiscoveredJobs } from '../services/scheduler.js';
 import { computeJobMatch, extractEmailsFromText, guessCompanyDomain } from '../utils/text.js';
+import { matchesSmartQuery, expandSearchTerms } from '../utils/queryExpander.js';
 
 const router = express.Router();
 
 router.get('/', (req, res) => {
-  const { q = '', source = '', status = '', minScore = 0, limit = 100 } = req.query;
+  const { q = '', source = '', status = '', minScore = 0, limit = 150 } = req.query;
   const clauses = [];
   const params = [];
 
-  if (q) {
-    clauses.push(`(lower(j.title) LIKE ? OR lower(j.company) LIKE ? OR lower(j.location) LIKE ? OR lower(j.description) LIKE ?)`);
-    const pat = `%${String(q).toLowerCase()}%`;
-    params.push(pat, pat, pat, pat);
-  }
   if (source && source !== 'all') {
     clauses.push(`j.source = ?`);
     params.push(source);
@@ -36,18 +32,27 @@ router.get('/', (req, res) => {
     FROM jobs j
     LEFT JOIN applications a ON a.job_id = j.id
     ${where}
-    ORDER BY j.match_score DESC, j.discovered_at DESC
+    ORDER BY j.discovered_at DESC, j.match_score DESC
     LIMIT ?
-  `).all(...params, Math.min(200, Number(limit) || 100));
+  `).all(...params, Math.min(300, Number(limit) || 150));
+
+  let formatted = rows.map((r) => ({
+    ...formatJobRow(r),
+    application_id: r.application_id || null,
+    application_status: r.application_status || null,
+    ats_score_after: r.ats_score_after || null,
+  }));
+
+  const trimmedQuery = String(q || '').trim();
+  const expandedTerms = trimmedQuery ? expandSearchTerms(trimmedQuery) : [];
+  if (trimmedQuery) {
+    formatted = formatted.filter((j) => matchesSmartQuery(j, trimmedQuery));
+  }
 
   res.json({
-    jobs: rows.map((r) => ({
-      ...formatJobRow(r),
-      application_id: r.application_id || null,
-      application_status: r.application_status || null,
-      ats_score_after: r.ats_score_after || null,
-    })),
-    total: rows.length,
+    jobs: formatted,
+    total: formatted.length,
+    expandedTerms,
   });
 });
 
@@ -55,22 +60,46 @@ router.post('/search', async (req, res) => {
   try {
     const profile = getProfile();
     const cfg = getAutomationConfig();
-    const roles = Array.isArray(req.body?.roles) && req.body.roles.length
+
+    const queryText = String(req.body?.query || '').trim();
+    const locationText = String(req.body?.location || '').trim();
+
+    const roles = queryText
+      ? queryText.split(/[,;]+/).map((s) => s.trim()).filter(Boolean)
+      : Array.isArray(req.body?.roles) && req.body.roles.length
       ? req.body.roles
       : profile.target_roles;
-    const locations = Array.isArray(req.body?.locations) && req.body.locations.length
+
+    const locations = locationText
+      ? locationText.split(/[,;]+/).map((s) => s.trim()).filter(Boolean)
+      : Array.isArray(req.body?.locations) && req.body.locations.length
       ? req.body.locations
       : profile.target_locations;
+
     const enabledSources = Array.isArray(req.body?.sources) && req.body.sources.length
       ? req.body.sources
       : cfg.sources;
 
-    logActivity('search', `Memulai pencarian kerja: [${roles.join(', ')}] di [${locations.join(', ')}]...`, 'info');
-    const { jobs, sourceSummary } = await fetchAllEnabledJobSources({ roles, locations, enabledSources });
-    const { added, updated } = upsertDiscoveredJobs(jobs, profile);
+    // Score discovered jobs against the user's active search query if provided
+    const effectiveProfile = queryText
+      ? { ...profile, target_roles: [...new Set([...roles, ...(profile.target_roles || [])])] }
+      : profile;
 
-    logActivity('search', `Pencarian selesai: ${jobs.length} lowongan ditemukan (${added} baru, ${updated} diperbarui).`, 'success', { sourceSummary });
-    res.json({ ok: true, fetched: jobs.length, added, updated, sourceSummary });
+    logActivity('search', `Memindai lowongan live: "${roles.join(', ')}" di "${locations.join(', ')}"...`, 'info');
+    const { jobs, sourceSummary, expandedTerms } = await fetchAllEnabledJobSources({
+      roles,
+      locations,
+      enabledSources,
+    });
+    const { added, updated } = upsertDiscoveredJobs(jobs, effectiveProfile);
+
+    logActivity(
+      'search',
+      `Scan selesai (${expandedTerms.slice(0, 4).join(' / ')}): ${jobs.length} lowongan ditemukan (${added} baru).`,
+      'success',
+      { sourceSummary, expandedTerms }
+    );
+    res.json({ ok: true, fetched: jobs.length, added, updated, sourceSummary, expandedTerms });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

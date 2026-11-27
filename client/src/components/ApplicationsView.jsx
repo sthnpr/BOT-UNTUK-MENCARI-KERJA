@@ -335,8 +335,8 @@ export default function ApplicationsView({
               <input
                 id="repolish-instruction-input"
                 className="input"
-                style={{ flex: '1 1 240px', background: '#fff' }}
-                placeholder="Instruksi khusus poles AI (misal: Tekankan proyek PostgreSQL & buat email lebih singkat dalam Bahasa Indonesia)"
+                style={{ flex: '1 1 240px', background: 'var(--bg-input)' }}
+                placeholder="Instruksi khusus poles AI (misal: Tekankan pengalaman seismik / proyek utama)"
                 value={repolishNote}
                 onChange={(e) => setRepolishNote(e.target.value)}
               />

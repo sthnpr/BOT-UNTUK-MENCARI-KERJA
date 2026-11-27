@@ -1,4 +1,5 @@
 import * as cheerio from 'cheerio';
+import { expandSearchTerms } from './queryExpander.js';
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'will', 'your', 'our', 'are', 'you',
@@ -12,7 +13,7 @@ const STOP_WORDS = new Set([
 ]);
 
 export const KNOWN_SKILLS = [
-  'javascript', 'typescript', 'python', 'java', 'golang', 'go', 'php', 'ruby', 'rust', 'c++', 'c#', 'kotlin', 'swift', 'dart',
+  'javascript', 'typescript', 'python', 'java', 'golang', 'go', 'php', 'ruby', 'rust', 'c++', 'c#', 'kotlin', 'swift', 'dart', 'matlab', 'r',
   'react', 'react.js', 'next.js', 'nextjs', 'vue', 'vue.js', 'nuxt', 'angular', 'svelte', 'flutter', 'react native',
   'node.js', 'nodejs', 'express', 'nestjs', 'fastify', 'laravel', 'django', 'flask', 'fastapi', 'spring boot', 'gin', 'fiber',
   'postgresql', 'postgres', 'mysql', 'mariadb', 'mongodb', 'redis', 'sqlite', 'elasticsearch', 'dynamodb', 'firebase', 'supabase',
@@ -21,6 +22,10 @@ export const KNOWN_SKILLS = [
   'html', 'css', 'sass', 'tailwind', 'figma', 'ui/ux', 'wireframing', 'prototyping', 'design system',
   'sql', 'excel', 'tableau', 'power bi', 'looker', 'bigquery', 'airflow', 'dbt', 'spark', 'pandas', 'numpy', 'scikit-learn',
   'tensorflow', 'pytorch', 'llm', 'langchain', 'rag', 'nlp', 'computer vision', 'machine learning', 'deep learning', 'data analysis',
+  'geophysics', 'geofisika', 'geophysicist', 'seismic', 'geology', 'geologist', 'geoscience', 'petrophysics', 'subsurface', 'reservoir',
+  'petrel', 'kingdom', 'arcgis', 'qgis', 'gis', 'remote sensing', 'gravity', 'magnetics', 'resistivity', 'geoelectrical', 'inversion',
+  'exploration', 'mining', 'mine plan', 'surpac', 'micromine', 'leapfrog', 'geotechnical', 'drilling', 'petroleum', 'oil and gas', 'geothermal',
+  'autocad', 'civil 3d', 'revit', 'etabs', 'sap2000', 'solidworks', 'ansys', 'hysys', 'aspen', 'plc', 'scada', 'hse', 'qhse', 'iso 9001', 'iso 14001',
   'seo', 'sem', 'google ads', 'meta ads', 'google analytics', 'copywriting', 'content marketing', 'social media', 'crm', 'hubspot',
   'agile', 'scrum', 'jira', 'product management', 'roadmap', 'okr', 'kpi', 'stakeholder management', 'business analysis',
   'accounting', 'sap', 'accurate', 'tax', 'brevet', 'audit', 'financial modeling', 'budgeting', 'recruitment', 'hris', 'payroll',
@@ -50,7 +55,6 @@ export function extractKeywords(text = '', limit = 30) {
 
   const found = new Set();
 
-  // First extract known multi-word & domain skills accurately
   for (const skill of KNOWN_SKILLS) {
     const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i');
@@ -59,7 +63,6 @@ export function extractKeywords(text = '', limit = 30) {
     }
   }
 
-  // Then count significant domain tokens
   const counts = new Map();
   const tokens = clean.match(/[a-z][a-z0-9.+#/-]{2,24}/g) || [];
   for (const token of tokens) {
@@ -97,7 +100,8 @@ export function extractEmailsFromText(text = '') {
 
 export function computeJobMatch(profile, job) {
   const reasons = [];
-  const targetRoles = (profile.target_roles || []).map((r) => r.toLowerCase().trim()).filter(Boolean);
+  const rawTargetRoles = (profile.target_roles || []).map((r) => r.trim()).filter(Boolean);
+  const expandedRoles = [...new Set(rawTargetRoles.flatMap((r) => expandSearchTerms(r)))].map((r) => r.toLowerCase());
   const targetLocations = (profile.target_locations || []).map((l) => l.toLowerCase().trim()).filter(Boolean);
   const profileSkills = (profile.skills || []).map((s) => s.toLowerCase().trim()).filter(Boolean);
   const rawCvLower = (profile.raw_cv_text || '').toLowerCase();
@@ -107,12 +111,12 @@ export function computeJobMatch(profile, job) {
   const descText = `${job.title || ''} ${job.description || ''} ${(job.tags || []).join(' ')}`;
   const jobKeywords = extractKeywords(descText, 24);
 
-  // 1. Role title alignment (0 - 40 pts)
+  // 1. Role title alignment with bilingual synonym expansion (0 - 40 pts)
   let roleScore = 12;
-  if (targetRoles.length > 0) {
+  if (expandedRoles.length > 0) {
     let bestRoleHit = 0;
     let matchedRoleLabel = '';
-    for (const role of targetRoles) {
+    for (const role of expandedRoles) {
       if (titleLower.includes(role)) {
         bestRoleHit = 1;
         matchedRoleLabel = role;
@@ -120,7 +124,10 @@ export function computeJobMatch(profile, job) {
       }
       const roleTokens = role.split(/\s+/).filter((w) => w.length > 2);
       if (roleTokens.length > 0) {
-        const hits = roleTokens.filter((w) => titleLower.includes(w)).length;
+        const hits = roleTokens.filter((w) => {
+          const stem = w.length >= 7 ? w.slice(0, w.length - 2) : w;
+          return titleLower.includes(w) || (stem.length >= 4 && titleLower.includes(stem));
+        }).length;
         const ratio = hits / roleTokens.length;
         if (ratio > bestRoleHit) {
           bestRoleHit = ratio;
@@ -130,9 +137,9 @@ export function computeJobMatch(profile, job) {
     }
     roleScore = Math.round(bestRoleHit * 40);
     if (bestRoleHit >= 0.7) {
-      reasons.push(`Judul sangat cocok dengan target "${matchedRoleLabel}"`);
+      reasons.push(`Cocok dengan bidang "${matchedRoleLabel}"`);
     } else if (bestRoleHit >= 0.35) {
-      reasons.push(`Judul relevan sebagian dengan "${matchedRoleLabel}"`);
+      reasons.push(`Relevan dengan "${matchedRoleLabel}"`);
     }
   }
 

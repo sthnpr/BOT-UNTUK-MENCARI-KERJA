@@ -33,12 +33,18 @@ app.use('/api/jobs', jobsRoutes);
 app.use('/api/applications', applicationsRoutes);
 app.use('/api/automation', automationRoutes);
 
-// Serve built frontend in production (or whenever client/dist exists)
-if (fs.existsSync(CLIENT_DIST)) {
+// Serve built frontend in production (or redirect to Vite dev server when running npm run dev without dist)
+if (fs.existsSync(path.join(CLIENT_DIST, 'index.html'))) {
   app.use(express.static(CLIENT_DIST));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api')) return next();
     res.sendFile(path.join(CLIENT_DIST, 'index.html'));
+  });
+} else {
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    const devUiUrl = process.env.CLIENT_DEV_URL || 'http://localhost:5173';
+    res.redirect(302, `${devUiUrl}${req.originalUrl}`);
   });
 }
 
