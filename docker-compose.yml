@@ -1,0 +1,16 @@
+services:
+  lamarflow:
+    build: .
+    container_name: lamarflow-job-bot
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - TZ=Asia/Jakarta
+      - NODE_ENV=production
+      - PORT=3001

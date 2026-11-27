@@ -1,0 +1,30 @@
+{
+  "name": "lamarflow-job-bot",
+  "version": "1.0.0",
+  "description": "LamarFlow - Autonomous AI Job Search, CV Tailoring & Auto-Apply Platform for Indonesia & Global Remote",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,green \"npm run server:dev\" \"npm run client:dev\"",
+    "server:dev": "node --watch server/index.js",
+    "server": "node server/index.js",
+    "client:dev": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "NODE_ENV=production node server/index.js",
+    "install:all": "npm install && npm --prefix client install"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "mammoth": "^1.8.0",
+    "multer": "^2.0.0",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^6.10.0",
+    "pdf-parse": "^1.1.1",
+    "pdfkit": "^0.16.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
