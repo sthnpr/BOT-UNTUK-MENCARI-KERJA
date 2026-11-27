@@ -19,6 +19,26 @@ const DB_PATH = path.join(DATA_DIR, 'lamarflow.db');
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
+export const DEFAULT_SOURCES = [
+  'linkedin',
+  'jobstreet',
+  'kalibrr',
+  'smartrecruiters',
+  'corporate_portals',
+  'remotive',
+  'remoteok',
+  'jobicy',
+  'himalayas',
+  'arbeitnow',
+];
+
+function ensureColumn(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 function initSchema() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS profile (
@@ -34,13 +54,17 @@ function initSchema() {
       summary TEXT DEFAULT '',
       raw_cv_text TEXT DEFAULT '',
       cv_filename TEXT DEFAULT '',
+      cv_file_path TEXT DEFAULT '',
+      cv_tailor_mode TEXT DEFAULT 'surgical',
       skills_json TEXT DEFAULT '[]',
       experience_json TEXT DEFAULT '[]',
+      projects_json TEXT DEFAULT '[]',
+      organizations_json TEXT DEFAULT '[]',
       education_json TEXT DEFAULT '[]',
       certifications_json TEXT DEFAULT '[]',
       languages_json TEXT DEFAULT '["Bahasa Indonesia (Native)", "English (Professional)"]',
-      target_roles_json TEXT DEFAULT '["Software Engineer", "Backend Engineer"]',
-      target_locations_json TEXT DEFAULT '["Jakarta", "Bandung", "Remote Indonesia"]',
+      target_roles_json TEXT DEFAULT '["Geophysicist", "Geologist"]',
+      target_locations_json TEXT DEFAULT '["Indonesia", "Saudi Arabia", "United Arab Emirates", "Malaysia"]',
       work_types_json TEXT DEFAULT '["full-time", "remote", "hybrid"]',
       experience_level TEXT DEFAULT 'mid',
       expected_salary TEXT DEFAULT '',
@@ -68,8 +92,8 @@ function initSchema() {
       daily_limit INTEGER DEFAULT 3,
       weekly_days_json TEXT DEFAULT '[1,2,4,5]',
       custom_cron TEXT DEFAULT '0 9 * * 1,2,4,5',
-      min_match_score INTEGER DEFAULT 65,
-      sources_json TEXT DEFAULT '["linkedin","remotive","jobicy","himalayas","arbeitnow"]',
+      min_match_score INTEGER DEFAULT 60,
+      sources_json TEXT DEFAULT '["linkedin","jobstreet","kalibrr","smartrecruiters","corporate_portals","remotive","remoteok","jobicy","himalayas","arbeitnow"]',
       company_blacklist_json TEXT DEFAULT '[]',
       company_cooldown_days INTEGER DEFAULT 30,
       dry_run INTEGER DEFAULT 0,
@@ -89,9 +113,12 @@ function initSchema() {
       company_domain TEXT DEFAULT '',
       company_logo TEXT DEFAULT '',
       location TEXT DEFAULT '',
+      country TEXT DEFAULT '',
       work_type TEXT DEFAULT '',
       salary TEXT DEFAULT '',
       url TEXT DEFAULT '',
+      career_portal_url TEXT DEFAULT '',
+      linkedin_hr_url TEXT DEFAULT '',
       description TEXT DEFAULT '',
       requirements_json TEXT DEFAULT '[]',
       tags_json TEXT DEFAULT '[]',
@@ -120,6 +147,7 @@ function initSchema() {
       tailored_cv_json TEXT DEFAULT '{}',
       tailored_cv_markdown TEXT DEFAULT '',
       tailored_pdf_path TEXT DEFAULT '',
+      use_original_pdf INTEGER DEFAULT 0,
       cover_letter TEXT DEFAULT '',
       hr_email TEXT DEFAULT '',
       email_subject TEXT DEFAULT '',
@@ -148,8 +176,34 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_logs_created ON activity_logs(created_at DESC);
   `);
 
+  // Safe migrations for existing installations
+  ensureColumn('profile', 'cv_file_path', "TEXT DEFAULT ''");
+  ensureColumn('profile', 'cv_tailor_mode', "TEXT DEFAULT 'surgical'");
+  ensureColumn('profile', 'projects_json', "TEXT DEFAULT '[]'");
+  ensureColumn('profile', 'organizations_json', "TEXT DEFAULT '[]'");
+
+  ensureColumn('jobs', 'country', "TEXT DEFAULT ''");
+  ensureColumn('jobs', 'career_portal_url', "TEXT DEFAULT ''");
+  ensureColumn('jobs', 'linkedin_hr_url', "TEXT DEFAULT ''");
+
+  ensureColumn('applications', 'use_original_pdf', 'INTEGER DEFAULT 0');
+
   db.prepare(`INSERT OR IGNORE INTO profile (id) VALUES (1)`).run();
   db.prepare(`INSERT OR IGNORE INTO automation_config (id) VALUES (1)`).run();
+
+  // Upgrade legacy sources_json so existing DBs automatically gain JobStreet, Kalibrr, SmartRecruiters & Corporate Portals
+  const autoRow = db.prepare(`SELECT sources_json FROM automation_config WHERE id = 1`).get();
+  if (autoRow?.sources_json) {
+    try {
+      const existingSources = JSON.parse(autoRow.sources_json);
+      if (Array.isArray(existingSources) && !existingSources.includes('jobstreet')) {
+        const merged = [...new Set([...existingSources, 'jobstreet', 'kalibrr', 'smartrecruiters', 'corporate_portals', 'remoteok'])];
+        db.prepare(`UPDATE automation_config SET sources_json = ? WHERE id = 1`).run(JSON.stringify(merged));
+      }
+    } catch {
+      // ignore
+    }
+  }
 }
 
 initSchema();
@@ -178,8 +232,13 @@ export function getProfile() {
     summary: row.summary || '',
     raw_cv_text: row.raw_cv_text || '',
     cv_filename: row.cv_filename || '',
+    cv_file_path: row.cv_file_path || '',
+    has_original_pdf: Boolean(row.cv_file_path && row.cv_file_path.toLowerCase().endsWith('.pdf') && fs.existsSync(row.cv_file_path)),
+    cv_tailor_mode: row.cv_tailor_mode || 'surgical',
     skills: safeJsonParse(row.skills_json, []),
     experience: safeJsonParse(row.experience_json, []),
+    projects: safeJsonParse(row.projects_json, []),
+    organizations: safeJsonParse(row.organizations_json, []),
     education: safeJsonParse(row.education_json, []),
     certifications: safeJsonParse(row.certifications_json, []),
     languages: safeJsonParse(row.languages_json, []),
@@ -202,8 +261,9 @@ export function updateProfile(data) {
       full_name = ?, email = ?, phone = ?, location = ?,
       linkedin_url = ?, portfolio_url = ?, github_url = ?,
       headline = ?, summary = ?, raw_cv_text = ?, cv_filename = ?,
-      skills_json = ?, experience_json = ?, education_json = ?,
-      certifications_json = ?, languages_json = ?,
+      cv_file_path = ?, cv_tailor_mode = ?,
+      skills_json = ?, experience_json = ?, projects_json = ?, organizations_json = ?,
+      education_json = ?, certifications_json = ?, languages_json = ?,
       target_roles_json = ?, target_locations_json = ?, work_types_json = ?,
       experience_level = ?, expected_salary = ?, preferred_language = ?,
       additional_notes = ?, updated_at = datetime('now')
@@ -220,8 +280,12 @@ export function updateProfile(data) {
     merged.summary || '',
     merged.raw_cv_text || '',
     merged.cv_filename || '',
+    merged.cv_file_path || '',
+    merged.cv_tailor_mode || 'surgical',
     JSON.stringify(merged.skills || []),
     JSON.stringify(merged.experience || []),
+    JSON.stringify(merged.projects || []),
+    JSON.stringify(merged.organizations || []),
     JSON.stringify(merged.education || []),
     JSON.stringify(merged.certifications || []),
     JSON.stringify(merged.languages || []),
@@ -345,8 +409,8 @@ export function getAutomationConfig() {
     daily_limit: Number(row.daily_limit) || 3,
     weekly_days: safeJsonParse(row.weekly_days_json, [1, 2, 4, 5]),
     custom_cron: row.custom_cron || '0 9 * * 1,2,4,5',
-    min_match_score: Number(row.min_match_score ?? 65),
-    sources: safeJsonParse(row.sources_json, ['linkedin', 'remotive', 'jobicy', 'himalayas', 'arbeitnow']),
+    min_match_score: Number(row.min_match_score ?? 60),
+    sources: safeJsonParse(row.sources_json, DEFAULT_SOURCES),
     company_blacklist: safeJsonParse(row.company_blacklist_json, []),
     company_cooldown_days: Number(row.company_cooldown_days ?? 30),
     dry_run: Boolean(row.dry_run),
@@ -381,8 +445,8 @@ export function updateAutomationConfig(patch) {
     Math.max(1, Number(next.daily_limit) || 3),
     JSON.stringify(Array.isArray(next.weekly_days) ? next.weekly_days : [1, 2, 4, 5]),
     next.custom_cron || '0 9 * * 1,2,4,5',
-    Math.max(0, Math.min(100, Number(next.min_match_score ?? 65))),
-    JSON.stringify(Array.isArray(next.sources) ? next.sources : ['linkedin', 'remotive', 'jobicy', 'himalayas', 'arbeitnow']),
+    Math.max(0, Math.min(100, Number(next.min_match_score ?? 60))),
+    JSON.stringify(Array.isArray(next.sources) ? next.sources : DEFAULT_SOURCES),
     JSON.stringify(Array.isArray(next.company_blacklist) ? next.company_blacklist : []),
     Math.max(0, Number(next.company_cooldown_days ?? 30)),
     next.dry_run ? 1 : 0,
@@ -423,6 +487,7 @@ export function formatApplicationRow(row) {
   if (!row) return null;
   return {
     ...row,
+    use_original_pdf: Boolean(row.use_original_pdf),
     matched_keywords: safeJsonParse(row.matched_keywords_json, []),
     missing_keywords: safeJsonParse(row.missing_keywords_json, []),
     tailor_notes: safeJsonParse(row.tailor_notes_json, []),

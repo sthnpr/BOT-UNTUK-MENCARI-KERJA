@@ -13,14 +13,16 @@ const DAY_OPTIONS = [
 ];
 
 const SOURCE_OPTIONS = [
-  { id: 'linkedin', label: 'LinkedIn Publik (Indonesia & Global)' },
-  { id: 'remotive', label: 'Remotive (Remote Tech)' },
-  { id: 'jobicy', label: 'Jobicy (Remote Global)' },
-  { id: 'himalayas', label: 'Himalayas (Remote Startups)' },
-  { id: 'arbeitnow', label: 'Arbeitnow (Remote / EU / Global)' },
-  { id: 'serpapi', label: 'SerpAPI Google Jobs ID (Glints/JobStreet/Kalibrr — butuh API key)' },
-  { id: 'jsearch', label: 'RapidAPI JSearch Indonesia (butuh API key)' },
-  { id: 'jooble', label: 'Jooble API (butuh API key)' },
+  { id: 'corporate_portals', label: 'Portal Resmi Korporat (Saudi Aramco, SLB, Shell, Halliburton, Baker Hughes, ADNOC, QatarEnergy, TotalEnergies, Medco, Petrosea)' },
+  { id: 'linkedin', label: 'LinkedIn Multi-Negara (Arab Saudi, UAE, Qatar, Indonesia, Malaysia, Australia, Global)' },
+  { id: 'jobstreet', label: 'JobStreet & SEEK Regional (Indonesia, Malaysia, Singapore, Australia)' },
+  { id: 'kalibrr', label: 'Kalibrr Corporate Portal (Indonesia & SEA)' },
+  { id: 'smartrecruiters', label: 'SmartRecruiters Global ATS (AECOM, Bosch, MNCs)' },
+  { id: 'remoteok', label: 'RemoteOK (Global Remote)' },
+  { id: 'remotive', label: 'Remotive (Global Remote)' },
+  { id: 'serpapi', label: 'Google Jobs Multi-Country via SerpAPI (gl=sa, gl=ae, gl=id — opsional)' },
+  { id: 'jsearch', label: 'RapidAPI JSearch Global (opsional)' },
+  { id: 'jooble', label: 'Jooble Global API (opsional)' },
 ];
 
 export default function AutomationView({ runtime, logs, onRefreshRuntime, onRunCycle, onClearLogs, notify }) {

@@ -177,10 +177,16 @@ export function upsertDiscoveredJobs(rawJobs = [], profile) {
   const insertStmt = db.prepare(`
     INSERT INTO jobs (
       external_id, source, title, company, company_domain, company_logo,
-      location, work_type, salary, url, description, tags_json, posted_at,
+      location, country, work_type, salary, url, career_portal_url, linkedin_hr_url,
+      description, tags_json, posted_at,
       match_score, match_reasons_json, hr_email, hr_email_confidence, hr_candidates_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(external_id) DO UPDATE SET
+      country = COALESCE(NULLIF(excluded.country, ''), jobs.country),
+      career_portal_url = COALESCE(NULLIF(excluded.career_portal_url, ''), jobs.career_portal_url),
+      linkedin_hr_url = COALESCE(NULLIF(excluded.linkedin_hr_url, ''), jobs.linkedin_hr_url),
+      hr_email = COALESCE(NULLIF(jobs.hr_email, ''), excluded.hr_email),
+      hr_email_confidence = CASE WHEN jobs.hr_email = '' AND excluded.hr_email != '' THEN excluded.hr_email_confidence ELSE jobs.hr_email_confidence END,
       match_score = excluded.match_score,
       match_reasons_json = excluded.match_reasons_json,
       updated_at = datetime('now')
@@ -200,9 +206,12 @@ export function upsertDiscoveredJobs(rawJobs = [], profile) {
       job.company_domain || '',
       job.company_logo || '',
       job.location || '',
+      job.country || '',
       job.work_type || '',
       job.salary || '',
       job.url || '',
+      job.career_portal_url || '',
+      job.linkedin_hr_url || '',
       job.description || '',
       JSON.stringify(job.tags || []),
       job.posted_at || '',
@@ -225,7 +234,7 @@ export async function createOrRefreshTailoredApplication(jobId, customInstructio
   if (!jobRow) throw new Error('Lowongan tidak ditemukan.');
   const job = formatJobRow(jobRow);
 
-  // Discover HR email if not found yet
+  // Discover HR email & corporate portal metadata if not found yet
   let hrEmail = job.hr_email || '';
   if (!hrEmail) {
     const hrInfo = await discoverHrEmailsForJob(job);
@@ -233,11 +242,17 @@ export async function createOrRefreshTailoredApplication(jobId, customInstructio
     db.prepare(`
       UPDATE jobs SET
         company_domain = COALESCE(NULLIF(?, ''), company_domain),
+        company_logo = COALESCE(NULLIF(?, ''), company_logo),
+        career_portal_url = COALESCE(NULLIF(?, ''), career_portal_url),
+        linkedin_hr_url = COALESCE(NULLIF(?, ''), linkedin_hr_url),
         hr_email = ?, hr_email_confidence = ?, hr_candidates_json = ?,
         updated_at = datetime('now')
       WHERE id = ?
     `).run(
       hrInfo.company_domain,
+      hrInfo.company_logo || '',
+      hrInfo.career_portal_url || '',
+      hrInfo.linkedin_hr_url || '',
       hrInfo.hr_email,
       hrInfo.hr_email_confidence,
       JSON.stringify(hrInfo.hr_candidates),
@@ -250,6 +265,7 @@ export async function createOrRefreshTailoredApplication(jobId, customInstructio
   const aiResult = await tailorApplicationWithAi(profile, job, customInstruction);
   const markdown = buildTailoredCvMarkdown(aiResult.tailoredCv, aiResult.language);
   const pdfPath = await generateAtsPdfCv(aiResult.tailoredCv, job, aiResult.language);
+  const preferOriginalPdf = profile.cv_tailor_mode === 'original_pdf' && profile.has_original_pdf ? 1 : 0;
 
   const existing = db.prepare(`SELECT id, status FROM applications WHERE job_id = ?`).get(job.id);
   const nextStatus = existing && ['sent', 'interview', 'offer'].includes(existing.status)
@@ -261,9 +277,9 @@ export async function createOrRefreshTailoredApplication(jobId, customInstructio
       job_id, status, ai_provider_used, ai_model_used,
       ats_score_before, ats_score_after,
       matched_keywords_json, missing_keywords_json, tailor_notes_json,
-      tailored_cv_json, tailored_cv_markdown, tailored_pdf_path,
+      tailored_cv_json, tailored_cv_markdown, tailored_pdf_path, use_original_pdf,
       cover_letter, hr_email, email_subject, email_body, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(job_id) DO UPDATE SET
       status = excluded.status,
       ai_provider_used = excluded.ai_provider_used,
@@ -294,6 +310,7 @@ export async function createOrRefreshTailoredApplication(jobId, customInstructio
     JSON.stringify(aiResult.tailoredCv || {}),
     markdown,
     pdfPath,
+    preferOriginalPdf,
     aiResult.coverLetter || '',
     hrEmail,
     aiResult.emailSubject || '',
@@ -478,11 +495,15 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
           try {
             currentStageText = `Mengirim email lamaran ke ${appRow.hr_email}...`;
             broadcastRuntime();
+            const attachPdfPath =
+              appRow.use_original_pdf && profile.has_original_pdf
+                ? profile.cv_file_path
+                : appRow.tailored_pdf_path;
             const sendRes = await sendApplicationEmail({
               to: appRow.hr_email,
               subject: appRow.email_subject,
               body: appRow.email_body,
-              pdfPath: appRow.tailored_pdf_path,
+              pdfPath: attachPdfPath,
               jobTitle: job.title,
               company: job.company,
             });

@@ -12,6 +12,8 @@ import {
   FileText,
   Edit3,
   Trash2,
+  Users,
+  ShieldCheck,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 
@@ -31,6 +33,7 @@ function makeDraftFromApp(app) {
     email_subject: app.email_subject || '',
     email_body: app.email_body || '',
     cover_letter: app.cover_letter || '',
+    use_original_pdf: Boolean(app.use_original_pdf),
     status: app.status || 'ready_to_send',
     tailored_cv: app.tailored_cv || {},
   };
@@ -84,16 +87,16 @@ export default function ApplicationsView({
     }
   };
 
-  const handleSaveDraft = async (overrideStatus) => {
+  const handleSaveDraft = async (overrides = {}) => {
     if (!selected || !draft) return;
     setBusy('save');
     try {
       await api.updateApplication(selected.id, {
         ...draft,
-        ...(overrideStatus ? { status: overrideStatus } : {}),
+        ...overrides,
       });
       await onReloadAll();
-      notify('Perubahan lamaran & PDF CV berhasil diperbarui.', 'success');
+      notify('Perubahan lamaran & pilihan lampiran CV tersimpan.', 'success');
       setEditCvMode(false);
     } catch (err) {
       notify(err.message, 'error');
@@ -111,7 +114,7 @@ export default function ApplicationsView({
       await onReloadAll();
       onSelectAppId(res.application.id);
       notify(
-        `CV berhasil dipoles ulang (${res.application.ai_model_used}) — ATS ${res.application.ats_score_after}%.`,
+        `CV selesai dipoles (${res.application.ai_model_used}) dengan menjaga keutuhan isi CV asli — ATS ${res.application.ats_score_after}%.`,
         'success'
       );
     } catch (err) {
@@ -129,9 +132,9 @@ export default function ApplicationsView({
       await onReloadAll();
       if (res.hrInfo.hr_email) {
         setDraft((prev) => ({ ...prev, hr_email: prev.hr_email || res.hrInfo.hr_email }));
-        notify(`Ditemukan ${res.hrInfo.hr_candidates.length} kandidat email HR untuk ${selected.job_company}.`, 'success');
+        notify(`Email HR ditemukan: ${res.hrInfo.hr_email}`, 'success');
       } else {
-        notify('Email HR belum ditemukan otomatis — silakan masukkan email HR secara manual.', 'info');
+        notify('Gunakan tombol HR LinkedIn atau Portal Resmi untuk kontak langsung.', 'info');
       }
     } catch (err) {
       notify(err.message, 'error');
@@ -152,11 +155,12 @@ export default function ApplicationsView({
         hr_email: draft.hr_email,
         email_subject: draft.email_subject,
         email_body: draft.email_body,
+        use_original_pdf: draft.use_original_pdf,
         dry_run: dryRun,
       });
       await onReloadAll();
       if (res.simulated) {
-        notify(`Simulasi kirim berhasil untuk ${selected.job_company} (alamat .example / Dry-Run).`, 'success');
+        notify(`Simulasi kirim berhasil untuk ${selected.job_company}.`, 'success');
       } else {
         notify(`Lamaran + lampiran PDF CV terkirim ke ${draft.hr_email}!`, 'success');
       }
@@ -184,11 +188,38 @@ export default function ApplicationsView({
     return `mailto:${encodeURIComponent(draft.hr_email || '')}?subject=${encodeURIComponent(draft.email_subject || '')}&body=${encodeURIComponent(draft.email_body || '')}`;
   };
 
+  const renderPaperEntries = (title, items) => {
+    if (!Array.isArray(items) || items.length === 0) return null;
+    return (
+      <div className="cv-paper__section">
+        <div className="cv-paper__section-title">{title}</div>
+        {items.map((exp, i) => (
+          <div key={i} className="cv-paper__exp">
+            <div className="cv-paper__exp-head">
+              <span>
+                {exp.role}
+                {exp.company ? ` — ${exp.company}` : ''}
+              </span>
+              <span style={{ fontWeight: 400, color: '#64748b', fontSize: 12 }}>
+                {[exp.period, exp.location].filter(Boolean).join(' | ')}
+              </span>
+            </div>
+            <ul>
+              {(exp.highlights || []).map((h, hi) => (
+                <li key={hi}>{h}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Pipeline filter header */}
       <div className="filter-bar">
-        <div className="segmented" role="tablist" aria-label="Filter status lamaran">
+        <div className="segmented" role="tablist">
           {[
             ['all', `Semua (${applications?.length || 0})`],
             ['ready_to_send', `Siap Kirim (${(applications || []).filter((a) => a.status === 'ready_to_send').length})`],
@@ -213,20 +244,20 @@ export default function ApplicationsView({
             className="btn btn--subtle btn--sm"
             onClick={() => onNavigate('settings')}
           >
-            <Mail size={13} /> Atur SMTP Gmail untuk Kirim 1-Klik / Otomatis
+            <Mail size={13} /> Atur SMTP Gmail untuk Kirim 1-Klik
           </button>
         )}
       </div>
 
       {!selected || !draft ? (
         <div className="surface-card empty-state">
-          <FileText size={28} color="var(--ink-muted)" />
-          <h3>Belum ada lamaran pada tahap ini</h3>
+          <FileText size={28} color="var(--accent-primary)" />
+          <h3>Belum ada lamaran disiapkan</h3>
           <p>
-            Pilih lowongan di tab <strong>Cari Lowongan</strong> lalu klik <strong>Poles CV & Siapkan</strong> agar AI membuat CV ATS-friendly + draft email HR khusus untuk perusahaan tersebut.
+            Pilih lowongan di langkah <strong>02 · Cari Lowongan</strong> lalu klik <strong>Siapkan Lamaran</strong>.
           </p>
           <button type="button" className="btn btn--primary" onClick={() => onNavigate('jobs')}>
-            Buka Cari Lowongan
+            Ke 02 · Cari Lowongan
           </button>
         </div>
       ) : (
@@ -251,10 +282,10 @@ export default function ApplicationsView({
                   </div>
                   <div style={{ fontWeight: 650, fontSize: 13.5, color: 'var(--ink-primary)' }}>{item.job_title}</div>
                   <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                    {item.job_company} • {item.job_location}
+                    {item.job_company} • {item.job_country || item.job_location}
                   </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {item.hr_email || 'Belum ada email HR'}
+                  <div style={{ fontSize: 11.5, color: 'var(--accent-primary-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {item.hr_email || 'Portal Resmi / LinkedIn HR'}
                   </div>
                 </button>
               );
@@ -262,7 +293,7 @@ export default function ApplicationsView({
           </div>
 
           {/* Right Studio Workspace */}
-          <div className="surface-card surface-card--padded" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="surface-card surface-card--padded" style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
             {/* Studio Header */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, flexWrap: 'wrap' }}>
               <div>
@@ -272,25 +303,35 @@ export default function ApplicationsView({
                     ATS {selected.ats_score_before}% → {selected.ats_score_after}%
                   </span>
                   <span className="badge badge--neutral mono" style={{ fontSize: 11 }}>
-                    {selected.ai_model_used || 'local'}
+                    {selected.ai_model_used || 'fidelity-100%'}
                   </span>
                 </div>
                 <p style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 3 }}>
                   <strong>{selected.job_company}</strong> • {selected.job_location}
-                  {selected.job_salary ? ` • ${selected.job_salary}` : ''}
                 </p>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                {selected.job_linkedin_hr_url && (
+                  <a
+                    href={selected.job_linkedin_hr_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn--subtle btn--sm"
+                  >
+                    <Users size={13} /> Cari HR di LinkedIn
+                  </a>
+                )}
+
                 <select
                   aria-label="Status Lamaran"
                   className="select"
-                  style={{ width: 'auto', height: 34, padding: '0 10px' }}
+                  style={{ width: 'auto', height: 32, padding: '0 10px', fontSize: 12 }}
                   value={draft.status}
                   onChange={(e) => {
                     const nextStatus = e.target.value;
                     setDraft({ ...draft, status: nextStatus });
-                    handleSaveDraft(nextStatus);
+                    handleSaveDraft({ status: nextStatus });
                   }}
                 >
                   <option value="ready_to_send">Siap Kirim</option>
@@ -302,41 +343,72 @@ export default function ApplicationsView({
 
                 <a
                   id="download-tailored-pdf-btn"
-                  href={api.getPdfUrl(selected.id)}
+                  href={api.getPdfUrl(selected.id, false, draft.use_original_pdf)}
                   className="btn btn--secondary btn--sm"
-                  style={{ height: 34 }}
                 >
-                  <Download size={14} /> Unduh PDF CV
+                  <Download size={13} /> Unduh PDF
                 </a>
 
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  onClick={handleDelete}
-                  title="Hapus draft"
-                >
+                <button type="button" className="btn btn--ghost btn--sm" onClick={handleDelete} title="Hapus draft">
                   <Trash2 size={14} />
                 </button>
               </div>
             </div>
 
-            {/* Re-Polish with AI Bar */}
+            {/* CV Attachment Choice: Original PDF vs Surgical Polish */}
             <div
               style={{
                 display: 'flex',
-                gap: 8,
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
                 flexWrap: 'wrap',
-                background: 'var(--bg-canvas)',
-                padding: '10px 12px',
+                padding: '11px 14px',
                 borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-input)',
                 border: '1px solid var(--border-subtle)',
               }}
             >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                <ShieldCheck size={16} color="var(--accent-primary)" />
+                <span>
+                  <strong>File CV yang Dilampirkan ke HR:</strong>
+                </span>
+              </div>
+
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={`segmented__btn ${!draft.use_original_pdf ? 'segmented__btn--active' : ''}`}
+                  onClick={() => {
+                    setDraft({ ...draft, use_original_pdf: false });
+                    handleSaveDraft({ use_original_pdf: false });
+                  }}
+                >
+                  CV Surgical Polish (100% Isi & Gaya Asli)
+                </button>
+                {selected.has_original_pdf && (
+                  <button
+                    type="button"
+                    className={`segmented__btn ${draft.use_original_pdf ? 'segmented__btn--active' : ''}`}
+                    onClick={() => {
+                      setDraft({ ...draft, use_original_pdf: true });
+                      handleSaveDraft({ use_original_pdf: true });
+                    }}
+                  >
+                    File PDF CV Asli Saya ({selected.original_cv_filename || 'Utuh'})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Re-Polish with AI Bar */}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <input
                 id="repolish-instruction-input"
                 className="input"
-                style={{ flex: '1 1 240px', background: 'var(--bg-input)' }}
-                placeholder="Instruksi khusus poles AI (misal: Tekankan pengalaman seismik / proyek utama)"
+                style={{ flex: '1 1 240px' }}
+                placeholder="Instruksi khusus ke AI (contoh: Jangan ubah poin pengalaman, cukup sesuaikan kalimat pembuka email ke bahasa Inggris formal)"
                 value={repolishNote}
                 onChange={(e) => setRepolishNote(e.target.value)}
               />
@@ -348,7 +420,7 @@ export default function ApplicationsView({
                 onClick={handleRepolish}
               >
                 <Sparkles size={14} className={busy === 'repolish' ? 'spin' : ''} />
-                {busy === 'repolish' ? 'Memoles AI...' : 'Poles Ulang CV dengan AI'}
+                {busy === 'repolish' ? 'Memproses...' : 'Sesuaikan dengan AI'}
               </button>
             </div>
 
@@ -359,14 +431,14 @@ export default function ApplicationsView({
                 className={`segmented__btn ${activeSubTab === 'submit' ? 'segmented__btn--active' : ''}`}
                 onClick={() => setActiveSubTab('submit')}
               >
-                Email HR & Tinggal Kirim
+                Email HR & Kirim
               </button>
               <button
                 type="button"
                 className={`segmented__btn ${activeSubTab === 'cv' ? 'segmented__btn--active' : ''}`}
                 onClick={() => setActiveSubTab('cv')}
               >
-                CV Hasil Poles AI (ATS)
+                Pratinjau CV Lengkap
               </button>
               <button
                 type="button"
@@ -380,26 +452,6 @@ export default function ApplicationsView({
             {/* TAB 1: Email HR & One-Click Submit */}
             {activeSubTab === 'submit' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {/* AI Notes & Keywords summary */}
-                {(selected.tailor_notes || []).length > 0 && (
-                  <div
-                    style={{
-                      background: 'var(--accent-primary-soft)',
-                      borderRadius: 'var(--radius-md)',
-                      padding: '11px 14px',
-                      fontSize: 12.5,
-                      color: 'var(--accent-primary-ink)',
-                    }}
-                  >
-                    <strong>Peningkatan CV oleh AI:</strong>
-                    <ul style={{ margin: '5px 0 0', paddingLeft: 18 }}>
-                      {selected.tailor_notes.slice(0, 4).map((note, idx) => (
-                        <li key={idx}>{note}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
                 <div className="field">
                   <label className="field__label" htmlFor="app-hr-email">
                     <span>Email HR Perusahaan Tujuan</span>
@@ -409,14 +461,14 @@ export default function ApplicationsView({
                       disabled={busy === 'hr'}
                       onClick={handleFindHrForApp}
                     >
-                      <RefreshCw size={12} className={busy === 'hr' ? 'spin' : ''} /> Scan Ulang Email HR
+                      <RefreshCw size={12} className={busy === 'hr' ? 'spin' : ''} /> Cari Ulang Email HR
                     </button>
                   </label>
                   <input
                     id="app-hr-email"
                     className="input input--mono"
                     type="email"
-                    placeholder="recruitment@perusahaan.co.id"
+                    placeholder="recruitment@company.com"
                     value={draft.hr_email}
                     onChange={(e) => setDraft({ ...draft, hr_email: e.target.value })}
                   />
@@ -431,7 +483,7 @@ export default function ApplicationsView({
                           title={cand.source}
                         >
                           {cand.email}
-                          <span style={{ fontSize: 10.5, opacity: 0.7 }}>({cand.confidence})</span>
+                          <span style={{ fontSize: 10.5, opacity: 0.7 }}>({cand.source})</span>
                         </button>
                       ))}
                     </div>
@@ -459,7 +511,7 @@ export default function ApplicationsView({
 
                 <div className="field">
                   <label className="field__label" htmlFor="app-email-body">
-                    <span>Isi Email Lamaran ke HR</span>
+                    <span>Isi Email Lamaran ke HR (Gaya Natural Manusia)</span>
                     <button
                       type="button"
                       className="btn btn--ghost btn--sm"
@@ -471,7 +523,7 @@ export default function ApplicationsView({
                   <textarea
                     id="app-email-body"
                     className="textarea"
-                    rows={8}
+                    rows={7}
                     value={draft.email_body}
                     onChange={(e) => setDraft({ ...draft, email_body: e.target.value })}
                   />
@@ -479,13 +531,13 @@ export default function ApplicationsView({
 
                 <div className="field">
                   <label className="field__label" htmlFor="app-cover-letter">
-                    <span>Cover Letter Lengkap (untuk Portal / LinkedIn)</span>
+                    <span>Cover Letter (untuk Portal Karir Resmi)</span>
                     <button
                       type="button"
                       className="btn btn--ghost btn--sm"
                       onClick={() => copyText('cl', draft.cover_letter)}
                     >
-                      {copiedKey === 'cl' ? <Check size={12} /> : <Copy size={12} />} Salin Cover Letter
+                      {copiedKey === 'cl' ? <Check size={12} /> : <Copy size={12} />} Salin
                     </button>
                   </label>
                   <textarea
@@ -497,43 +549,7 @@ export default function ApplicationsView({
                   />
                 </div>
 
-                {/* Attachment indicator */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    padding: '10px 14px',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid var(--border-subtle)',
-                    background: 'var(--bg-surface-hover)',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                    <FileText size={16} color="var(--accent-primary)" />
-                    <span>
-                      Lampiran otomatis: <strong>CV PDF Poles AI ({selected.job_company})</strong>
-                    </span>
-                  </div>
-                  <a
-                    href={api.getPdfUrl(selected.id, true)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn btn--ghost btn--sm"
-                  >
-                    Buka PDF di Tab Baru <ExternalLink size={12} />
-                  </a>
-                </div>
-
-                {selected.error_message && (
-                  <div className="badge badge--danger" style={{ padding: '8px 12px', borderRadius: 'var(--radius-md)', whiteSpace: 'normal' }}>
-                    Error terakhir: {selected.error_message}
-                  </div>
-                )}
-
-                {/* Action Bar: Tinggal Kirim */}
+                {/* Action Bar */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 6 }}>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
@@ -545,11 +561,16 @@ export default function ApplicationsView({
                       <Save size={14} /> Simpan Draft
                     </button>
                     <a href={buildMailtoHref()} className="btn btn--secondary">
-                      <Mail size={14} /> Buka di Gmail / Mail Client
+                      <Mail size={14} /> Buka di Gmail
                     </a>
-                    {selected.job_url && (
-                      <a href={selected.job_url} target="_blank" rel="noreferrer" className="btn btn--subtle">
-                        <ExternalLink size={14} /> Portal Apply Asli
+                    {(selected.job_career_portal_url || selected.job_url) && (
+                      <a
+                        href={selected.job_url || selected.job_career_portal_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn--subtle"
+                      >
+                        <ExternalLink size={14} /> Portal Resmi {selected.job_company}
                       </a>
                     )}
                   </div>
@@ -563,7 +584,7 @@ export default function ApplicationsView({
                         disabled={busy === 'send'}
                         onClick={() => handleSendSmtp(true)}
                       >
-                        Simulasi Kirim (Dry-Run)
+                        Simulasi Kirim
                       </button>
                     )}
                     <button
@@ -585,7 +606,7 @@ export default function ApplicationsView({
               </div>
             )}
 
-            {/* TAB 2: ATS CV Preview & Editor */}
+            {/* TAB 2: Full CV Preview & Editor */}
             {activeSubTab === 'cv' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
@@ -593,18 +614,25 @@ export default function ApplicationsView({
                     {(selected.matched_keywords || []).slice(0, 10).map((kw) => (
                       <span key={kw} className="badge badge--success">✓ {kw}</span>
                     ))}
-                    {(selected.missing_keywords || []).slice(0, 5).map((kw) => (
-                      <span key={kw} className="badge badge--warning">Gap: {kw}</span>
-                    ))}
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn--secondary btn--sm"
-                      onClick={() => setEditCvMode(!editCvMode)}
+                    <a
+                      href={api.getPdfUrl(selected.id, true, draft.use_original_pdf)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn--subtle btn--sm"
                     >
-                      <Edit3 size={13} /> {editCvMode ? 'Lihat Pratinjau Kertas' : 'Edit Isi CV'}
-                    </button>
+                      Buka PDF Penuh <ExternalLink size={12} />
+                    </a>
+                    {!draft.use_original_pdf && (
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm"
+                        onClick={() => setEditCvMode(!editCvMode)}
+                      >
+                        <Edit3 size={13} /> {editCvMode ? 'Lihat Pratinjau Kertas' : 'Edit Teks CV'}
+                      </button>
+                    )}
                     {editCvMode && (
                       <button
                         type="button"
@@ -618,7 +646,23 @@ export default function ApplicationsView({
                   </div>
                 </div>
 
-                {editCvMode ? (
+                {draft.use_original_pdf && selected.has_original_pdf ? (
+                  <div className="surface-card surface-card--padded" style={{ textAlign: 'center', padding: '32px 20px' }}>
+                    <FileText size={28} color="var(--accent-primary)" />
+                    <h3 style={{ marginTop: 10 }}>Mode File PDF CV Asli Aktif</h3>
+                    <p style={{ color: 'var(--ink-secondary)', maxWidth: 460, margin: '6px auto 16px', fontSize: 13 }}>
+                      Saat mengirim email ke HR, sistem akan melampirkan 100% file PDF asli kamu (<strong>{selected.original_cv_filename}</strong>) tanpa perubahan desain sedikit pun.
+                    </p>
+                    <a
+                      href={api.getOriginalMasterPdfUrl()}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn--primary btn--sm"
+                    >
+                      Lihat File PDF Asli Saya <ExternalLink size={13} />
+                    </a>
+                  </div>
+                ) : editCvMode ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div className="field">
                       <label className="field__label">Headline CV</label>
@@ -631,7 +675,7 @@ export default function ApplicationsView({
                       />
                     </div>
                     <div className="field">
-                      <label className="field__label">Ringkasan Profesional (Disesuaikan AI)</label>
+                      <label className="field__label">Profil Profesional</label>
                       <textarea
                         className="textarea"
                         rows={4}
@@ -642,7 +686,7 @@ export default function ApplicationsView({
                       />
                     </div>
                     <div className="field">
-                      <label className="field__label">Keahlian Utama (pisahkan dengan koma)</label>
+                      <label className="field__label">Keahlian Teknis & Software (pisahkan koma)</label>
                       <input
                         className="input"
                         value={(draft.tailored_cv?.skills || []).join(', ')}
@@ -678,52 +722,46 @@ export default function ApplicationsView({
 
                     {draft.tailored_cv?.summary && (
                       <div className="cv-paper__section">
-                        <div className="cv-paper__section-title">Ringkasan Profesional</div>
+                        <div className="cv-paper__section-title">Professional Profile</div>
                         <p>{draft.tailored_cv.summary}</p>
+                      </div>
+                    )}
+
+                    {renderPaperEntries('Professional Experience', draft.tailored_cv?.experience)}
+                    {renderPaperEntries('Projects, Research & Fieldwork', draft.tailored_cv?.projects)}
+                    {renderPaperEntries('Leadership & Organizations', draft.tailored_cv?.organizations)}
+
+                    {(draft.tailored_cv?.education || []).length > 0 && (
+                      <div className="cv-paper__section">
+                        <div className="cv-paper__section-title">Education</div>
+                        {draft.tailored_cv.education.map((edu, i) => (
+                          <div key={i} style={{ marginBottom: 7 }}>
+                            <div>
+                              <strong>{edu.degree}</strong>
+                              {edu.school ? ` — ${edu.school}` : ''}{' '}
+                              {edu.period && <span style={{ color: '#64748b' }}>({edu.period})</span>}
+                            </div>
+                            {edu.details && <div style={{ fontSize: 12, color: '#334155', marginTop: 2 }}>{edu.details}</div>}
+                          </div>
+                        ))}
                       </div>
                     )}
 
                     {(draft.tailored_cv?.skills || []).length > 0 && (
                       <div className="cv-paper__section">
-                        <div className="cv-paper__section-title">Keahlian Utama</div>
+                        <div className="cv-paper__section-title">Technical Skills & Software</div>
                         <p>{draft.tailored_cv.skills.join('  •  ')}</p>
                       </div>
                     )}
 
-                    {(draft.tailored_cv?.experience || []).length > 0 && (
+                    {(draft.tailored_cv?.certifications || []).length > 0 && (
                       <div className="cv-paper__section">
-                        <div className="cv-paper__section-title">Pengalaman Kerja</div>
-                        {draft.tailored_cv.experience.map((exp, i) => (
-                          <div key={i} className="cv-paper__exp">
-                            <div className="cv-paper__exp-head">
-                              <span>
-                                {exp.role}
-                                {exp.company ? ` — ${exp.company}` : ''}
-                              </span>
-                              <span style={{ fontWeight: 400, color: 'var(--ink-muted)', fontSize: 12 }}>
-                                {exp.period}
-                              </span>
-                            </div>
-                            <ul>
-                              {(exp.highlights || []).map((h, hi) => (
-                                <li key={hi}>{h}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {(draft.tailored_cv?.education || []).length > 0 && (
-                      <div className="cv-paper__section">
-                        <div className="cv-paper__section-title">Pendidikan</div>
-                        {draft.tailored_cv.education.map((edu, i) => (
-                          <div key={i} style={{ marginBottom: 6 }}>
-                            <strong>{edu.degree}</strong>
-                            {edu.school ? ` — ${edu.school}` : ''}{' '}
-                            {edu.period && <span style={{ color: 'var(--ink-muted)' }}>({edu.period})</span>}
-                          </div>
-                        ))}
+                        <div className="cv-paper__section-title">Certifications, Training & Honors</div>
+                        <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                          {draft.tailored_cv.certifications.map((c, idx) => (
+                            <li key={idx}>{c}</li>
+                          ))}
+                        </ul>
                       </div>
                     )}
                   </div>

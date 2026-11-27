@@ -25,8 +25,9 @@ export const api = {
   },
   parseCvText: (raw_cv_text) =>
     request('/api/profile/parse-text', { method: 'POST', body: JSON.stringify({ raw_cv_text }) }),
+  getOriginalMasterPdfUrl: () => '/api/profile/original-pdf',
 
-  // Settings (AI, SMTP, Job APIs, Webhooks)
+  // Settings
   getSettings: () => request('/api/settings'),
   saveSettings: (body) => request('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
   testAi: (body) => request('/api/settings/test-ai', { method: 'POST', body: JSON.stringify(body) }),
@@ -61,7 +62,12 @@ export const api = {
   sendApplication: (id, body = {}) =>
     request(`/api/applications/${id}/send`, { method: 'POST', body: JSON.stringify(body) }),
   deleteApplication: (id) => request(`/api/applications/${id}`, { method: 'DELETE' }),
-  getPdfUrl: (id, inline = false) => `/api/applications/${id}/pdf${inline ? '?inline=1' : ''}`,
+  getPdfUrl: (id, inline = false, forceOriginal = false) => {
+    const qs = new URLSearchParams();
+    if (inline) qs.set('inline', '1');
+    if (forceOriginal) qs.set('original', '1');
+    return `/api/applications/${id}/pdf${qs.toString() ? `?${qs}` : ''}`;
+  },
 
   // Automation
   getAutomationStatus: () => request('/api/automation/status'),

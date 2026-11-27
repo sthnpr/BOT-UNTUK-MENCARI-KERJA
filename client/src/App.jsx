@@ -209,75 +209,77 @@ export default function App() {
         </header>
 
         <main className="workspace">
-          {activeTab === 'overview' && (
-            <OverviewView
-              profile={profile}
-              settings={settings}
-              runtime={runtime}
-              applications={applications}
-              logs={logs}
-              onNavigate={setActiveTab}
-              onOpenApplication={handleOpenApplication}
-            />
-          )}
+          <div key={activeTab} className="view-stage">
+            {activeTab === 'overview' && (
+              <OverviewView
+                profile={profile}
+                settings={settings}
+                runtime={runtime}
+                applications={applications}
+                logs={logs}
+                onNavigate={setActiveTab}
+                onOpenApplication={handleOpenApplication}
+              />
+            )}
 
-          {activeTab === 'profile' && (
-            <ProfileCvView
-              key={profile?.updated_at || 'profile'}
-              profile={profile}
-              onProfileUpdated={(p) => {
-                setProfile(p);
-                loadAll();
-              }}
-              notify={notify}
-            />
-          )}
+            {activeTab === 'profile' && (
+              <ProfileCvView
+                key={profile?.updated_at || 'profile'}
+                profile={profile}
+                onProfileUpdated={(p) => {
+                  setProfile(p);
+                  loadAll();
+                }}
+                notify={notify}
+              />
+            )}
 
-          {activeTab === 'jobs' && (
-            <JobsView
-              jobs={jobs}
-              profile={profile}
-              onReloadAll={loadAll}
-              onOpenApplication={handleOpenApplication}
-              notify={notify}
-            />
-          )}
+            {activeTab === 'jobs' && (
+              <JobsView
+                jobs={jobs}
+                profile={profile}
+                onReloadAll={loadAll}
+                onOpenApplication={handleOpenApplication}
+                notify={notify}
+              />
+            )}
 
-          {activeTab === 'applications' && (
-            <ApplicationsView
-              applications={applications}
-              smtpReady={smtpReady}
-              selectedAppId={selectedAppId}
-              onSelectAppId={setSelectedAppId}
-              onReloadAll={loadAll}
-              onNavigate={setActiveTab}
-              notify={notify}
-            />
-          )}
+            {activeTab === 'applications' && (
+              <ApplicationsView
+                applications={applications}
+                smtpReady={smtpReady}
+                selectedAppId={selectedAppId}
+                onSelectAppId={setSelectedAppId}
+                onReloadAll={loadAll}
+                onNavigate={setActiveTab}
+                notify={notify}
+              />
+            )}
 
-          {activeTab === 'automation' && (
-            <AutomationView
-              key={`${runtime?.config?.updated_at || ''}-${runtime?.config?.enabled ? 1 : 0}`}
-              runtime={runtime}
-              logs={logs}
-              onRefreshRuntime={loadAll}
-              onRunCycle={handleRunCycle}
-              onClearLogs={handleClearLogs}
-              notify={notify}
-            />
-          )}
+            {activeTab === 'automation' && (
+              <AutomationView
+                key={`${runtime?.config?.updated_at || ''}-${runtime?.config?.enabled ? 1 : 0}`}
+                runtime={runtime}
+                logs={logs}
+                onRefreshRuntime={loadAll}
+                onRunCycle={handleRunCycle}
+                onClearLogs={handleClearLogs}
+                notify={notify}
+              />
+            )}
 
-          {activeTab === 'settings' && (
-            <SettingsView
-              key={JSON.stringify(settings?.secrets || {}) + (settings?.values?.ai_provider || '')}
-              settings={settings}
-              onSettingsUpdated={(s) => {
-                setSettings(s);
-                loadAll();
-              }}
-              notify={notify}
-            />
-          )}
+            {activeTab === 'settings' && (
+              <SettingsView
+                key={JSON.stringify(settings?.secrets || {}) + (settings?.values?.ai_provider || '')}
+                settings={settings}
+                onSettingsUpdated={(s) => {
+                  setSettings(s);
+                  loadAll();
+                }}
+                notify={notify}
+              />
+            )}
+          </div>
         </main>
       </div>
 

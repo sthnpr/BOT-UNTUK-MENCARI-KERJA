@@ -3,14 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   db,
+  getProfile,
   formatApplicationRow,
-  formatJobRow,
   logActivity,
 } from '../db/database.js';
 import { createOrRefreshTailoredApplication } from '../services/scheduler.js';
 import { buildTailoredCvMarkdown, generateAtsPdfCv } from '../services/cvPdfGenerator.js';
 import { sendApplicationEmail, isSmtpConfigured } from '../services/mailer.js';
 import { sendNotification } from '../services/notifier.js';
+import { buildLinkedInHrSearchUrl } from '../services/hrEmailFinder.js';
 import { slugifyFilename } from '../utils/text.js';
 
 const router = express.Router();
@@ -19,8 +20,9 @@ function getEnrichedApplicationById(id) {
   const row = db.prepare(`
     SELECT a.*,
       j.title AS job_title, j.company AS job_company, j.location AS job_location,
-      j.source AS job_source, j.url AS job_url, j.salary AS job_salary,
-      j.description AS job_description, j.work_type AS job_work_type,
+      j.country AS job_country, j.source AS job_source, j.url AS job_url,
+      j.career_portal_url AS job_career_portal_url, j.linkedin_hr_url AS job_linkedin_hr_url,
+      j.salary AS job_salary, j.description AS job_description, j.work_type AS job_work_type,
       j.company_domain AS job_company_domain, j.hr_email_confidence, j.hr_candidates_json
     FROM applications a
     JOIN jobs j ON j.id = a.job_id
@@ -29,8 +31,12 @@ function getEnrichedApplicationById(id) {
   if (!row) return null;
   let hrCandidates = [];
   try { hrCandidates = JSON.parse(row.hr_candidates_json || '[]'); } catch { hrCandidates = []; }
+  const profile = getProfile();
   return {
     ...formatApplicationRow(row),
+    job_linkedin_hr_url: row.job_linkedin_hr_url || buildLinkedInHrSearchUrl(row.job_company, row.job_location),
+    has_original_pdf: profile.has_original_pdf,
+    original_cv_filename: profile.cv_filename || '',
     hr_candidates: hrCandidates,
   };
 }
@@ -42,8 +48,9 @@ router.get('/', (req, res) => {
   const rows = db.prepare(`
     SELECT a.*,
       j.title AS job_title, j.company AS job_company, j.location AS job_location,
-      j.source AS job_source, j.url AS job_url, j.salary AS job_salary,
-      j.description AS job_description, j.work_type AS job_work_type,
+      j.country AS job_country, j.source AS job_source, j.url AS job_url,
+      j.career_portal_url AS job_career_portal_url, j.linkedin_hr_url AS job_linkedin_hr_url,
+      j.salary AS job_salary, j.description AS job_description, j.work_type AS job_work_type,
       j.company_domain AS job_company_domain, j.hr_email_confidence, j.hr_candidates_json
     FROM applications a
     JOIN jobs j ON j.id = a.job_id
@@ -51,12 +58,21 @@ router.get('/', (req, res) => {
     ORDER BY a.updated_at DESC
   `).all(...params);
 
+  const profile = getProfile();
   res.json({
     smtpReady: isSmtpConfigured(),
+    hasOriginalPdf: profile.has_original_pdf,
+    originalCvFilename: profile.cv_filename || '',
     applications: rows.map((row) => {
       let hrCandidates = [];
       try { hrCandidates = JSON.parse(row.hr_candidates_json || '[]'); } catch { hrCandidates = []; }
-      return { ...formatApplicationRow(row), hr_candidates: hrCandidates };
+      return {
+        ...formatApplicationRow(row),
+        job_linkedin_hr_url: row.job_linkedin_hr_url || buildLinkedInHrSearchUrl(row.job_company, row.job_location),
+        has_original_pdf: profile.has_original_pdf,
+        original_cv_filename: profile.cv_filename || '',
+        hr_candidates: hrCandidates,
+      };
     }),
   });
 });
@@ -75,7 +91,7 @@ router.post('/tailor/:jobId', async (req, res) => {
     const enriched = getEnrichedApplicationById(row.id);
     logActivity(
       'ai_tailor',
-      `CV & surat lamaran dipoles untuk ${enriched.job_title} @ ${enriched.job_company} (ATS ${enriched.ats_score_before}% → ${enriched.ats_score_after}%).`,
+      `CV & surat lamaran disiapkan untuk ${enriched.job_title} @ ${enriched.job_company} (ATS ${enriched.ats_score_before}% → ${enriched.ats_score_after}%).`,
       'success'
     );
     res.json({ ok: true, application: enriched });
@@ -96,6 +112,7 @@ router.put('/:id', async (req, res) => {
       email_body,
       cover_letter,
       tailored_cv,
+      use_original_pdf,
       status,
     } = req.body || {};
 
@@ -112,6 +129,7 @@ router.put('/:id', async (req, res) => {
       });
     }
 
+    const nextUseOrig = use_original_pdf !== undefined ? (use_original_pdf ? 1 : 0) : (existing.use_original_pdf ? 1 : 0);
     const sentAtClause = status === 'sent' && !existing.sent_at ? `, sent_at = datetime('now')` : '';
 
     db.prepare(`
@@ -123,6 +141,7 @@ router.put('/:id', async (req, res) => {
         tailored_cv_json = ?,
         tailored_cv_markdown = ?,
         tailored_pdf_path = ?,
+        use_original_pdf = ?,
         status = COALESCE(?, status),
         updated_at = datetime('now')
         ${sentAtClause}
@@ -135,6 +154,7 @@ router.put('/:id', async (req, res) => {
       nextTailoredCvJson,
       nextMarkdown,
       nextPdfPath,
+      nextUseOrig,
       status ?? null,
       id
     );
@@ -158,18 +178,23 @@ router.post('/:id/send', async (req, res) => {
     const app = getEnrichedApplicationById(id);
     if (!app) return res.status(404).json({ error: 'Lamaran tidak ditemukan.' });
 
+    const profile = getProfile();
     const to = String(req.body?.hr_email || app.hr_email || '').trim();
     const subject = String(req.body?.email_subject || app.email_subject || '').trim();
     const body = String(req.body?.email_body || app.email_body || '').trim();
     const dryRun = Boolean(req.body?.dry_run);
+    const useOrigPdf = req.body?.use_original_pdf !== undefined
+      ? Boolean(req.body.use_original_pdf)
+      : Boolean(app.use_original_pdf);
 
     if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
       return res.status(400).json({ error: 'Masukkan alamat email HR yang valid sebelum mengirim.' });
     }
 
-    // Regenerate PDF if missing
     let pdfPath = app.tailored_pdf_path;
-    if (!pdfPath || !fs.existsSync(pdfPath)) {
+    if (useOrigPdf && profile.has_original_pdf) {
+      pdfPath = profile.cv_file_path;
+    } else if (!pdfPath || !fs.existsSync(pdfPath)) {
       pdfPath = await generateAtsPdfCv(app.tailored_cv, {
         title: app.job_title,
         company: app.job_company,
@@ -180,12 +205,12 @@ router.post('/:id/send', async (req, res) => {
     if (dryRun || to.endsWith('.example')) {
       db.prepare(`
         UPDATE applications SET
-          hr_email = ?, email_subject = ?, email_body = ?,
+          hr_email = ?, email_subject = ?, email_body = ?, use_original_pdf = ?,
           status = 'sent', send_method = 'dry_run',
           smtp_message_id = ?, error_message = '',
           sent_at = datetime('now'), updated_at = datetime('now')
         WHERE id = ?
-      `).run(to, subject, body, `dry-run-${Date.now()}`, id);
+      `).run(to, subject, body, useOrigPdf ? 1 : 0, `dry-run-${Date.now()}`, id);
       db.prepare(`UPDATE jobs SET status = 'applied' WHERE id = ?`).run(app.job_id);
       logActivity(
         'mailer',
@@ -210,17 +235,17 @@ router.post('/:id/send', async (req, res) => {
 
     db.prepare(`
       UPDATE applications SET
-        hr_email = ?, email_subject = ?, email_body = ?,
+        hr_email = ?, email_subject = ?, email_body = ?, use_original_pdf = ?,
         status = 'sent', send_method = 'smtp_manual',
         smtp_message_id = ?, error_message = '',
         sent_at = datetime('now'), updated_at = datetime('now')
       WHERE id = ?
-    `).run(to, subject, body, sendRes.messageId, id);
+    `).run(to, subject, body, useOrigPdf ? 1 : 0, sendRes.messageId, id);
     db.prepare(`UPDATE jobs SET status = 'applied', hr_email = ? WHERE id = ?`).run(to, app.job_id);
 
     logActivity(
       'mailer',
-      `Lamaran terkirim ke ${to} (${app.job_title} @ ${app.job_company}) dengan lampiran ${sendRes.attachedCv || 'CV PDF'}.`,
+      `Lamaran terkirim ke ${to} (${app.job_title} @ ${app.job_company}) dengan lampiran ${useOrigPdf ? 'PDF CV Asli' : sendRes.attachedCv || 'CV PDF'}.`,
       'success'
     );
     await sendNotification(
@@ -250,8 +275,13 @@ router.get('/:id/pdf', async (req, res) => {
     const app = getEnrichedApplicationById(id);
     if (!app) return res.status(404).json({ error: 'Lamaran tidak ditemukan.' });
 
+    const profile = getProfile();
+    const wantOriginal = req.query.original === '1' || (app.use_original_pdf && req.query.tailored !== '1');
+
     let pdfPath = app.tailored_pdf_path;
-    if (!pdfPath || !fs.existsSync(pdfPath)) {
+    if (wantOriginal && profile.has_original_pdf) {
+      pdfPath = profile.cv_file_path;
+    } else if (!pdfPath || !fs.existsSync(pdfPath)) {
       pdfPath = await generateAtsPdfCv(app.tailored_cv, {
         title: app.job_title,
         company: app.job_company,
@@ -259,7 +289,7 @@ router.get('/:id/pdf', async (req, res) => {
       db.prepare(`UPDATE applications SET tailored_pdf_path = ? WHERE id = ?`).run(pdfPath, id);
     }
 
-    const downloadName = `CV_${slugifyFilename(app.tailored_cv?.full_name || 'Candidate')}_${slugifyFilename(app.job_company || 'Company')}.pdf`;
+    const downloadName = `CV_${slugifyFilename(app.tailored_cv?.full_name || profile.full_name || 'Candidate')}_${slugifyFilename(app.job_company || 'Company')}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `${req.query.inline ? 'inline' : 'attachment'}; filename="${downloadName}"`);
     fs.createReadStream(path.resolve(pdfPath)).pipe(res);
