@@ -17,6 +17,7 @@ import {
   guessCompanyDomain,
 } from '../utils/text.js';
 import { matchesSmartQuery, expandSearchTerms } from '../utils/queryExpander.js';
+import { runWithUserContext } from '../utils/userContext.js';
 
 const router = express.Router();
 
@@ -48,20 +49,23 @@ router.get('/', (req, res) => {
     maxSalaryJt = 0,
     hasSalary = '',
     hasHrEmail = '',
+    wishlisted = '',
     status = '',
     minScore = 0,
     sort = 'match',
-    limit = 300,
+    limit = 350,
   } = req.query;
+
+  const onlyWishlisted = String(wishlisted) === '1' || String(wishlisted) === 'true';
 
   const rows = db.prepare(`
     SELECT j.*, a.id AS application_id, a.status AS application_status, a.ats_score_after
     FROM jobs j
     LEFT JOIN applications a ON a.job_id = j.id
     WHERE (j.external_id IS NULL OR j.external_id NOT LIKE 'corp:portal:%')
-    ORDER BY j.match_score DESC, j.discovered_at DESC
+    ORDER BY j.is_wishlisted DESC, j.match_score DESC, j.discovered_at DESC
     LIMIT ?
-  `).all(Math.min(500, Number(limit) || 300));
+  `).all(Math.min(500, Number(limit) || 350));
 
   let allFormatted = rows.map((r) => {
     const j = formatJobRow(r);
@@ -86,10 +90,15 @@ router.get('/', (req, res) => {
     };
   });
 
-  // 1. Query text match first (bilingual ID <-> EN with typo correction)
+  // Always compute total workspace wishlist count BEFORE text query filtering so users see all saved jobs!
+  const wishlistCount = allFormatted.filter((j) => j.is_wishlisted).length;
+
+  // 1. If viewing Wishlist tab, show ALL wishlisted jobs across past searches; otherwise filter by search bar query
   const trimmedQuery = String(q || '').trim();
   const expandedTerms = trimmedQuery ? expandSearchTerms(trimmedQuery) : [];
-  if (trimmedQuery) {
+  if (onlyWishlisted) {
+    allFormatted = allFormatted.filter((j) => j.is_wishlisted);
+  } else if (trimmedQuery) {
     allFormatted = allFormatted.filter((j) => matchesSmartQuery(j, trimmedQuery));
   }
 
@@ -101,6 +110,7 @@ router.get('/', (req, res) => {
     sources: {},
     withSalary: 0,
     withHrEmail: 0,
+    wishlisted: wishlistCount,
   };
 
   for (const j of allFormatted) {
@@ -175,6 +185,8 @@ router.get('/', (req, res) => {
     filtered.sort((a, b) => String(b.posted_at || b.discovered_at || '').localeCompare(String(a.posted_at || a.discovered_at || '')));
   } else if (sort === 'salary') {
     filtered.sort((a, b) => (b.salary_monthly_idr || 0) - (a.salary_monthly_idr || 0) || b.match_score - a.match_score);
+  } else if (onlyWishlisted) {
+    filtered.sort((a, b) => String(b.wishlisted_at || b.updated_at || '').localeCompare(String(a.wishlisted_at || a.updated_at || '')));
   } else {
     filtered.sort((a, b) => b.match_score - a.match_score || String(b.discovered_at || '').localeCompare(String(a.discovered_at || '')));
   }
@@ -183,6 +195,7 @@ router.get('/', (req, res) => {
     jobs: filtered,
     total: filtered.length,
     totalUnfiltered: allFormatted.length,
+    wishlistCount,
     expandedTerms,
     facets,
     countryCounts: facets.countries,
@@ -264,10 +277,11 @@ router.post('/search', async (req, res) => {
       : cfg.sources;
 
     if (clearOldUnapplied) {
-      // Clear previous unapplied discoveries so results strictly reflect the new search!
+      // Clear previous unapplied & non-wishlisted discoveries so Wishlist items stay safely preserved!
       db.prepare(`
         DELETE FROM jobs
         WHERE id NOT IN (SELECT job_id FROM applications)
+          AND COALESCE(is_wishlisted, 0) = 0
       `).run();
     }
 
@@ -320,8 +334,238 @@ router.post('/search', async (req, res) => {
 });
 
 router.delete('/clear-unapplied', (_req, res) => {
-  const info = db.prepare(`DELETE FROM jobs WHERE id NOT IN (SELECT job_id FROM applications)`).run();
+  const info = db.prepare(`
+    DELETE FROM jobs
+    WHERE id NOT IN (SELECT job_id FROM applications)
+      AND COALESCE(is_wishlisted, 0) = 0
+  `).run();
   res.json({ ok: true, deleted: info.changes || 0 });
+});
+
+function csvEscapeCell(val = '') {
+  const str = String(val ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (/[",\n;]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function tsvEscapeCell(val = '') {
+  return String(val ?? '')
+    .replace(/\r\n/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+const SOURCE_PRETTY = {
+  maganghub: 'MagangHub Kemnaker',
+  karirhub: 'KarirHub Kemnaker',
+  dealls: 'Dealls Indonesia',
+  telegram_loker: 'Sosmed Telegram Loker',
+  jobstreet: 'JobStreet / SEEK',
+  linkedin: 'LinkedIn',
+  kalibrr: 'Kalibrr',
+  corporate_portals: 'Portal Resmi Korporat',
+  smartrecruiters: 'SmartRecruiters ATS',
+  remoteok: 'RemoteOK',
+  remotive: 'Remotive',
+  jobicy: 'Jobicy',
+  himalayas: 'Himalayas',
+  arbeitnow: 'Arbeitnow',
+  manual: 'Manual / CSV',
+};
+
+/**
+ * Export Wishlist (or All Jobs) to Google Sheets / Excel compatible CSV (UTF-8 BOM) or TSV (direct Ctrl+V paste into Google Sheets).
+ */
+router.get('/export-sheets', async (req, res) => {
+  try {
+    const scope = String(req.query?.scope || 'wishlist').toLowerCase();
+    const format = String(req.query?.format || 'csv').toLowerCase() === 'tsv' ? 'tsv' : 'csv';
+
+    const sql =
+      scope === 'all'
+        ? `
+          SELECT j.*, a.status AS application_status
+          FROM jobs j
+          LEFT JOIN applications a ON a.job_id = j.id
+          WHERE (j.external_id IS NULL OR j.external_id NOT LIKE 'corp:portal:%')
+          ORDER BY j.is_wishlisted DESC, j.match_score DESC, j.discovered_at DESC
+          LIMIT 300
+        `
+        : `
+          SELECT j.*, a.status AS application_status
+          FROM jobs j
+          LEFT JOIN applications a ON a.job_id = j.id
+          WHERE COALESCE(j.is_wishlisted, 0) = 1
+          ORDER BY j.wishlisted_at DESC, j.match_score DESC
+          LIMIT 300
+        `;
+
+    let rows = db.prepare(sql).all().map((r) => ({
+      ...formatJobRow(r),
+      application_status: r.application_status || '',
+    }));
+
+    // Auto-enrich up to 8 wishlisted jobs that still have short preview descriptions so Persyaratan in Sheets is complete!
+    if (scope === 'wishlist' && rows.length > 0) {
+      const toEnrich = rows
+        .filter((j) => (j.description || '').length < 400 && j.url && ['dealls', 'maganghub', 'smartrecruiters'].includes(j.source))
+        .slice(0, 8);
+      if (toEnrich.length > 0) {
+        await Promise.allSettled(
+          toEnrich.map(async (job) => {
+            const det = await fetchLiveJobDetail(job);
+            if (det.fetched && det.description && det.description.length > (job.description || '').length) {
+              job.description = det.description;
+              if (!job.hr_email && det.emails?.[0]) job.hr_email = det.emails[0];
+              db.prepare(`
+                UPDATE jobs SET
+                  description = ?,
+                  hr_email = COALESCE(NULLIF(?, ''), hr_email),
+                  updated_at = datetime('now')
+                WHERE id = ?
+              `).run(det.description, det.emails?.[0] || '', job.id);
+            }
+          })
+        );
+      }
+    }
+
+    const headers = [
+      'No',
+      'Posisi / Nama Lowongan',
+      'Perusahaan',
+      'Lokasi',
+      'Negara',
+      'Tipe Kerja',
+      'Pengalaman (dari Situs)',
+      'Gaji',
+      'Skor Kecocokan (%)',
+      'Sumber Portal',
+      'Email HR',
+      'Link Mendaftar / Web Asli',
+      'Link HR LinkedIn',
+      'Persyaratan & Deskripsi',
+      'Catatan Pribadi',
+      'Status Lamaran',
+      'Tanggal Posting',
+      'Tanggal Disimpan',
+    ];
+
+    const dataRows = rows.map((j, idx) => {
+      const exp = j.experience_label || detectExperienceFromSite(j.title, j.description).label;
+      const appStatus =
+        j.application_status === 'sent'
+          ? 'Terkirim'
+          : j.application_status === 'interview'
+          ? 'Interview'
+          : j.application_status === 'offer'
+          ? 'Offer'
+          : j.application_status === 'ready_to_send'
+          ? 'Draft Siap Kirim'
+          : 'Belum Dilamar';
+
+      return [
+        idx + 1,
+        j.title || '',
+        j.company || '',
+        j.location || '',
+        j.country || detectCountryTag(j.location),
+        j.work_type || '',
+        exp,
+        j.salary || '-',
+        `${j.match_score || 0}%`,
+        SOURCE_PRETTY[j.source] || j.source || '',
+        j.hr_email || '-',
+        j.url || '',
+        j.linkedin_hr_url || buildLinkedInHrSearchUrl(j.company, j.location),
+        (j.description || '').slice(0, 3500),
+        j.wishlist_note || '',
+        appStatus,
+        j.posted_at || '',
+        (j.wishlisted_at || j.discovered_at || '').slice(0, 10),
+      ];
+    });
+
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const filename = `LamarFlow_${scope === 'all' ? 'Lowongan' : 'Wishlist'}_${dateTag}.${format}`;
+
+    if (format === 'tsv') {
+      const tsvContent = [
+        headers.map(tsvEscapeCell).join('\t'),
+        ...dataRows.map((row) => row.map(tsvEscapeCell).join('\t')),
+      ].join('\n');
+      res.setHeader('Content-Type', 'text/tab-separated-values; charset=utf-8');
+      res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+      return res.send(tsvContent);
+    }
+
+    // UTF-8 BOM (\uFEFF) ensures Google Sheets & Microsoft Excel open Indonesian text cleanly without garbled chars
+    const csvContent =
+      '\uFEFF' +
+      [
+        headers.map(csvEscapeCell).join(','),
+        ...dataRows.map((row) => row.map(csvEscapeCell).join(',')),
+      ].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(csvContent);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/:id/wishlist', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const existing = db.prepare(`SELECT * FROM jobs WHERE id = ?`).get(id);
+    if (!existing) return res.status(404).json({ error: 'Lowongan tidak ditemukan.' });
+
+    const hasExplicitFlag = typeof req.body?.is_wishlisted === 'boolean';
+    const nextFlag = hasExplicitFlag ? (req.body.is_wishlisted ? 1 : 0) : existing.is_wishlisted ? 0 : 1;
+    const hasNote = typeof req.body?.wishlist_note === 'string';
+    const nextNote = hasNote ? req.body.wishlist_note.trim().slice(0, 500) : existing.wishlist_note || '';
+    const nextWishlistedAt = nextFlag ? existing.wishlisted_at || new Date().toISOString() : '';
+
+    db.prepare(`
+      UPDATE jobs SET
+        is_wishlisted = ?,
+        wishlist_note = ?,
+        wishlisted_at = ?,
+        updated_at = datetime('now')
+      WHERE id = ?
+    `).run(nextFlag, nextNote, nextWishlistedAt, id);
+
+    // If newly added to wishlist and description is short, enrich full requirements in background without slowing down UI
+    if (nextFlag === 1 && !existing.is_wishlisted && (existing.description || '').length < 400 && existing.url) {
+      const jobSnap = formatJobRow(existing);
+      const userId = req.user?.id || 'default';
+      fetchLiveJobDetail(jobSnap)
+        .then((det) => {
+          if (det.fetched && det.description && det.description.length > (existing.description || '').length) {
+            runWithUserContext(userId, () => {
+              db.prepare(`
+                UPDATE jobs SET
+                  description = ?,
+                  hr_email = COALESCE(NULLIF(?, ''), hr_email),
+                  updated_at = datetime('now')
+                WHERE id = ?
+              `).run(det.description, det.emails?.[0] || '', id);
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    const updated = formatJobRow(db.prepare(`SELECT * FROM jobs WHERE id = ?`).get(id));
+    const wishlistCount = db.prepare(`SELECT COUNT(*) AS cnt FROM jobs WHERE COALESCE(is_wishlisted, 0) = 1`).get().cnt;
+    res.json({ ok: true, job: updated, wishlistCount });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.post('/seed-demo', (_req, res) => {

@@ -22,6 +22,11 @@ import {
   ChevronUp,
   Briefcase,
   FileText,
+  Bookmark,
+  FileSpreadsheet,
+  Download,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import LocationPicker from './LocationPicker.jsx';
@@ -141,8 +146,16 @@ export default function JobsView({
   });
   const [searching, setSearching] = useState(false);
 
-  // Per-card actions, detail modal & manual import modal
+  // Per-card actions, detail modal, wishlist & manual import modal
+  const [viewTab, setViewTab] = useState('all'); // 'all' | 'wishlist'
+  const [wishlistCount, setWishlistCount] = useState(
+    () => (initialJobs || []).filter((j) => j.is_wishlisted).length
+  );
+  const [copyingSheets, setCopyingSheets] = useState(false);
+  const [copiedSheets, setCopiedSheets] = useState(false);
   const [selectedJob, setSelectedJob] = useState(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [busyJobId, setBusyJobId] = useState(null);
   const [busyAction, setBusyAction] = useState('');
@@ -164,11 +177,13 @@ export default function JobsView({
 
   const handleOpenDetail = async (job) => {
     setSelectedJob(job);
+    setNoteDraft(job.wishlist_note || '');
     setLoadingDetail(true);
     try {
       const res = await api.getJobDetail(job.id);
       if (res?.job) {
         setSelectedJob(res.job);
+        setNoteDraft(res.job.wishlist_note || '');
         if (res.liveFetched) {
           setDisplayJobs((prev) => prev.map((j) => (j.id === res.job.id ? { ...j, ...res.job } : j)));
         }
@@ -180,6 +195,91 @@ export default function JobsView({
     }
   };
 
+  const handleToggleWishlist = async (job, e) => {
+    e?.stopPropagation?.();
+    const nextState = !job.is_wishlisted;
+    // Optimistic UI update
+    setDisplayJobs((prev) => {
+      const updated = prev.map((j) => (j.id === job.id ? { ...j, is_wishlisted: nextState } : j));
+      return viewTab === 'wishlist' && !nextState ? updated.filter((j) => j.id !== job.id) : updated;
+    });
+    setWishlistCount((c) => Math.max(0, c + (nextState ? 1 : -1)));
+    if (selectedJob?.id === job.id) {
+      setSelectedJob((prev) => (prev ? { ...prev, is_wishlisted: nextState } : prev));
+    }
+
+    try {
+      const res = await api.toggleWishlist(job.id, { is_wishlisted: nextState });
+      if (typeof res.wishlistCount === 'number') setWishlistCount(res.wishlistCount);
+      if (res.job && selectedJob?.id === job.id) {
+        setSelectedJob((prev) => (prev ? { ...prev, ...res.job } : prev));
+      }
+      notify(
+        nextState
+          ? `"${job.title}" disimpan ke Wishlist / Joblist (aman saat cari baru & siap export ke Sheets).`
+          : `"${job.title}" dihapus dari Wishlist.`,
+        nextState ? 'success' : 'info'
+      );
+    } catch (err) {
+      notify(err.message, 'error');
+      fetchFilteredJobs();
+    }
+  };
+
+  const handleSaveWishlistNote = async () => {
+    if (!selectedJob) return;
+    setSavingNote(true);
+    try {
+      const res = await api.toggleWishlist(selectedJob.id, {
+        is_wishlisted: true,
+        wishlist_note: noteDraft,
+      });
+      if (typeof res.wishlistCount === 'number') setWishlistCount(res.wishlistCount);
+      if (res.job) {
+        setSelectedJob((prev) => (prev ? { ...prev, ...res.job } : prev));
+        setDisplayJobs((prev) => prev.map((j) => (j.id === res.job.id ? { ...j, ...res.job } : j)));
+      }
+      notify('Catatan disimpan & lowongan masuk Wishlist (ikut saat export ke Sheets).', 'success');
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleCopyToGoogleSheets = async (scope = 'wishlist') => {
+    if (scope === 'wishlist' && wishlistCount === 0) {
+      notify('Wishlist masih kosong. Klik tombol "Simpan" pada lowongan yang kamu incar dulu.', 'info');
+      return;
+    }
+    setCopyingSheets(true);
+    try {
+      const tsv = await api.fetchExportTsv(scope);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(tsv);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = tsv;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedSheets(true);
+      setTimeout(() => setCopiedSheets(false), 3000);
+      notify(
+        'Tabel siap Google Sheets tersalin! Buka Google Sheets (sheets.new) lalu tekan Ctrl+V di sel A1.',
+        'success'
+      );
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setCopyingSheets(false);
+    }
+  };
+
   const toggleInArray = (setter, val) => {
     setter((prev) => (prev.includes(val) ? prev.filter((x) => x !== val) : [...prev, val]));
   };
@@ -187,7 +287,8 @@ export default function JobsView({
   const fetchFilteredJobs = useCallback(async () => {
     try {
       const res = await api.getJobs({
-        q: searchQuery.trim(),
+        q: viewTab === 'wishlist' ? '' : searchQuery.trim(),
+        wishlisted: viewTab === 'wishlist' ? '1' : undefined,
         countries: filterCountries.join(','),
         city: filterCity.trim(),
         experienceLevels: filterLevels.join(','),
@@ -202,11 +303,13 @@ export default function JobsView({
       });
       setDisplayJobs(res.jobs || []);
       setTotalUnfiltered(res.totalUnfiltered ?? (res.jobs || []).length);
+      if (typeof res.wishlistCount === 'number') setWishlistCount(res.wishlistCount);
       if (res.facets) setFacets(res.facets);
     } catch {
       // ignore transient error
     }
   }, [
+    viewTab,
     searchQuery,
     filterCountries,
     filterCity,
@@ -857,14 +960,132 @@ export default function JobsView({
           </div>
         </aside>
 
-        {/* RIGHT COLUMN: SORT BAR + ACTIVE FILTERS + JOB CARDS */}
+        {/* RIGHT COLUMN: WISHLIST/JOBLIST BAR + SORT BAR + ACTIVE FILTERS + JOB CARDS */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+          {/* Wishlist / Joblist + Export ke Google Sheets Bar */}
+          <div
+            className="surface-card"
+            style={{
+              padding: '10px 14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+              borderColor: viewTab === 'wishlist' ? 'var(--border-accent)' : 'var(--border-subtle)',
+            }}
+          >
+            <div className="segmented">
+              <button
+                id="tab-all-jobs-btn"
+                type="button"
+                className={`segmented__btn ${viewTab === 'all' ? 'segmented__btn--active' : ''}`}
+                style={{ padding: '5px 12px', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={() => setViewTab('all')}
+              >
+                <Briefcase size={13} /> Semua Hasil
+              </button>
+              <button
+                id="tab-wishlist-btn"
+                type="button"
+                className={`segmented__btn ${viewTab === 'wishlist' ? 'segmented__btn--active' : ''}`}
+                style={{ padding: '5px 12px', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                onClick={() => setViewTab('wishlist')}
+              >
+                <Bookmark size={13} fill={wishlistCount > 0 ? 'currentColor' : 'none'} />
+                Wishlist / Joblist
+                <span
+                  className={`badge ${wishlistCount > 0 ? 'badge--accent' : 'badge--neutral'}`}
+                  style={{ fontSize: 10.5, padding: '1px 6px' }}
+                >
+                  {wishlistCount}
+                </span>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+              <button
+                id="export-copy-sheets-btn"
+                type="button"
+                className="btn btn--secondary btn--sm"
+                disabled={copyingSheets || (viewTab === 'wishlist' ? wishlistCount === 0 : displayJobs.length === 0)}
+                onClick={() => handleCopyToGoogleSheets(viewTab === 'wishlist' ? 'wishlist' : wishlistCount > 0 ? 'wishlist' : 'all')}
+                title="Salin tabel lengkap lalu tekan Ctrl+V langsung di Google Sheets"
+              >
+                {copiedSheets ? <Check size={13} color="var(--status-success)" /> : <Copy size={13} />}
+                {copyingSheets
+                  ? 'Menyiapkan...'
+                  : copiedSheets
+                  ? 'Tersalin! Paste di Sheets'
+                  : viewTab === 'wishlist' || wishlistCount > 0
+                  ? `Copy Wishlist ke Sheets (${wishlistCount})`
+                  : 'Copy Semua ke Sheets'}
+              </button>
+
+              {(viewTab === 'wishlist' ? wishlistCount > 0 : totalUnfiltered > 0 || wishlistCount > 0) && (
+                <a
+                  id="export-csv-sheets-btn"
+                  href={api.getExportSheetsUrl(
+                    viewTab === 'wishlist' ? 'wishlist' : wishlistCount > 0 ? 'wishlist' : 'all',
+                    'csv'
+                  )}
+                  download
+                  className="btn btn--primary btn--sm"
+                  title="Download file CSV (UTF-8) siap buka di Google Sheets atau Microsoft Excel"
+                >
+                  <FileSpreadsheet size={13} />
+                  <Download size={12} />
+                  {viewTab === 'wishlist' || wishlistCount > 0
+                    ? `Export Sheets / Excel (${wishlistCount})`
+                    : 'Export CSV'}
+                </a>
+              )}
+
+              {copiedSheets && (
+                <a
+                  href="https://sheets.new"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn--subtle btn--sm"
+                >
+                  <ExternalLink size={12} /> Buka sheets.new
+                </a>
+              )}
+            </div>
+          </div>
+
+          {viewTab === 'wishlist' && (
+            <div
+              style={{
+                fontSize: 12,
+                color: 'var(--ink-secondary)',
+                padding: '8px 12px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--accent-soft)',
+                border: '1px solid var(--border-accent)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>
+                <strong>Wishlist / Joblist Pribadi:</strong> Lowongan yang kamu simpan <strong>tidak ikut terhapus</strong> saat pencarian baru. Export ke Google Sheets sudah mencakup <em>Posisi, Perusahaan, Lokasi, Pengalaman, Gaji, Persyaratan Lengkap, Email HR, Link Mendaftar, &amp; Catatan</em>.
+              </span>
+              <a href="https://sheets.new" target="_blank" rel="noreferrer" style={{ color: 'var(--accent-primary-ink)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                Buka sheets.new →
+              </a>
+            </div>
+          )}
+
           {/* Shopee / Tokopedia Sort Bar */}
           <div className="sort-bar">
             <div className="sort-bar__left">
               <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
                 Menampilkan <strong style={{ color: 'var(--ink-primary)' }}>{displayJobs.length}</strong>
                 {totalUnfiltered !== displayJobs.length ? ` dari ${totalUnfiltered}` : ''} lowongan
+                {viewTab === 'wishlist' ? ' tersimpan' : ''}
               </span>
 
               <div className="segmented" style={{ marginLeft: 4 }}>
@@ -895,12 +1116,12 @@ export default function JobsView({
               >
                 <Plus size={13} /> Import URL / CSV
               </button>
-              {totalUnfiltered > 0 && (
+              {viewTab === 'all' && totalUnfiltered > 0 && (
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"
                   onClick={handleClearOldJobs}
-                  title="Bersihkan lowongan yang belum dilamar"
+                  title="Bersihkan lowongan yang belum dilamar (Wishlist tetap aman)"
                 >
                   <Trash2 size={13} /> Bersihkan
                 </button>
@@ -1090,10 +1311,30 @@ export default function JobsView({
                             <Mail size={11} /> {job.hr_email}
                           </span>
                         )}
+                        {job.wishlist_note && (
+                          <span className="badge badge--warning" style={{ fontSize: 11 }}>
+                            Catatan: {job.wishlist_note.slice(0, 60)}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     <div className="job-row__actions">
+                      <button
+                        type="button"
+                        className={`btn btn--sm ${job.is_wishlisted ? 'btn--subtle' : 'btn--secondary'}`}
+                        style={
+                          job.is_wishlisted
+                            ? { borderColor: 'var(--accent-primary)', color: 'var(--accent-primary-ink)' }
+                            : undefined
+                        }
+                        onClick={(e) => handleToggleWishlist(job, e)}
+                        title={job.is_wishlisted ? 'Tersimpan di Wishlist (klik untuk hapus)' : 'Simpan ke Wishlist / Joblist untuk export ke Sheets'}
+                      >
+                        <Bookmark size={13} fill={job.is_wishlisted ? 'currentColor' : 'none'} />
+                        {job.is_wishlisted ? 'Tersimpan' : 'Simpan'}
+                      </button>
+
                       <button
                         type="button"
                         className="btn btn--secondary btn--sm"
@@ -1352,6 +1593,41 @@ export default function JobsView({
                   )}
                 </div>
               </div>
+              {/* Personal Wishlist Note (exported to Sheets!) */}
+              <div
+                style={{
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '10px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <label className="field__label" htmlFor="detail-wishlist-note" style={{ marginBottom: 0 }}>
+                  Catatan Pribadi / Deadline (otomatis ikut saat Export ke Google Sheets)
+                </label>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    id="detail-wishlist-note"
+                    className="input"
+                    style={{ height: 34, fontSize: 12.5 }}
+                    placeholder="misal: Prioritas 1, deadline 20 Des, perlu portofolio..."
+                    value={noteDraft}
+                    onChange={(e) => setNoteDraft(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm"
+                    disabled={savingNote}
+                    onClick={handleSaveWishlistNote}
+                  >
+                    <Bookmark size={13} fill={selectedJob.is_wishlisted ? 'currentColor' : 'none'} />
+                    {savingNote ? 'Menyimpan...' : 'Simpan Catatan'}
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* Footer Action Buttons */}
@@ -1367,6 +1643,19 @@ export default function JobsView({
               }}
             >
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn ${selectedJob.is_wishlisted ? 'btn--subtle' : 'btn--secondary'}`}
+                  style={
+                    selectedJob.is_wishlisted
+                      ? { borderColor: 'var(--accent-primary)', color: 'var(--accent-primary-ink)' }
+                      : undefined
+                  }
+                  onClick={() => handleToggleWishlist(selectedJob)}
+                >
+                  <Bookmark size={14} fill={selectedJob.is_wishlisted ? 'currentColor' : 'none'} />
+                  {selectedJob.is_wishlisted ? 'Tersimpan di Wishlist' : 'Simpan ke Wishlist'}
+                </button>
                 {selectedJob.url && (
                   <a
                     href={selectedJob.url}

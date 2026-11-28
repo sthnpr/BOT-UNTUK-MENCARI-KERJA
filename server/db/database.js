@@ -151,6 +151,9 @@ function initWorkspaceSchema(conn) {
       hr_email TEXT DEFAULT '',
       hr_email_confidence TEXT DEFAULT 'none',
       hr_candidates_json TEXT DEFAULT '[]',
+      is_wishlisted INTEGER DEFAULT 0,
+      wishlist_note TEXT DEFAULT '',
+      wishlisted_at TEXT DEFAULT '',
       status TEXT DEFAULT 'discovered',
       discovered_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
@@ -211,6 +214,9 @@ function initWorkspaceSchema(conn) {
   ensureColumn(conn, 'jobs', 'experience_level', "TEXT DEFAULT 'unspecified'");
   ensureColumn(conn, 'jobs', 'experience_label', "TEXT DEFAULT ''");
   ensureColumn(conn, 'jobs', 'salary_monthly_idr', 'INTEGER DEFAULT 0');
+  ensureColumn(conn, 'jobs', 'is_wishlisted', 'INTEGER DEFAULT 0');
+  ensureColumn(conn, 'jobs', 'wishlist_note', "TEXT DEFAULT ''");
+  ensureColumn(conn, 'jobs', 'wishlisted_at', "TEXT DEFAULT ''");
 
   ensureColumn(conn, 'applications', 'use_original_pdf', 'INTEGER DEFAULT 0');
 
@@ -565,6 +571,9 @@ export function formatJobRow(row) {
   if (!row) return null;
   return {
     ...row,
+    is_wishlisted: Boolean(row.is_wishlisted),
+    wishlist_note: row.wishlist_note || '',
+    wishlisted_at: row.wishlisted_at || '',
     requirements: safeJsonParse(row.requirements_json, []),
     tags: safeJsonParse(row.tags_json, []),
     match_reasons: safeJsonParse(row.match_reasons_json, []),

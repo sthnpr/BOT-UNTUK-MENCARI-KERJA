@@ -100,6 +100,19 @@ export const api = {
     return request(`/api/jobs${qs.toString() ? `?${qs}` : ''}`);
   },
   getJobDetail: (jobId) => request(`/api/jobs/${jobId}/detail`),
+  toggleWishlist: (jobId, body = {}) =>
+    request(`/api/jobs/${jobId}/wishlist`, { method: 'POST', body: JSON.stringify(body) }),
+  getExportSheetsUrl: (scope = 'wishlist', format = 'csv') =>
+    appendTokenParam(`/api/jobs/export-sheets?scope=${encodeURIComponent(scope)}&format=${encodeURIComponent(format)}`),
+  fetchExportTsv: async (scope = 'wishlist') => {
+    const token = getSavedToken();
+    const res = await fetch(`/api/jobs/export-sheets?scope=${encodeURIComponent(scope)}&format=tsv`, {
+      credentials: 'include',
+      headers: token ? { 'X-Session-Token': token } : {},
+    });
+    if (!res.ok) throw new Error(`Gagal mengekspor data (HTTP ${res.status})`);
+    return res.text();
+  },
   searchJobs: (body = {}) => request('/api/jobs/search', { method: 'POST', body: JSON.stringify(body) }),
   seedDemoJobs: () => request('/api/jobs/seed-demo', { method: 'POST' }),
   parseJobUrl: (url) => request('/api/jobs/parse-url', { method: 'POST', body: JSON.stringify({ url }) }),
