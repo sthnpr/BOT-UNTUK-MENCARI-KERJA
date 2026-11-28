@@ -25,25 +25,80 @@ export function detectCountryTag(locationStr = '') {
   if (/oman|muscat/.test(s)) return 'Oman';
   if (/kuwait/.test(s)) return 'Kuwait';
   if (/bahrain|manama/.test(s)) return 'Bahrain';
-  if (/indonesia|jakarta|bandung|surabaya|balikpapan|pekanbaru|batam|morowali|mimika|papua|kalimantan|sumatra|sulawesi|jawa|yogyakarta|bali|bogor|tangerang|bekasi|semarang|medan/.test(s)) return 'Indonesia';
+  if (/indonesia|jakarta|bandung|surabaya|balikpapan|pekanbaru|batam|morowali|mimika|papua|kalimantan|sumatra|sulawesi|jawa|yogyakarta|bali|bogor|tangerang|bekasi|semarang|medan|mojokerto|depok|cikarang|karawang|makassar|palembang|manado|aceh|malang|solo|surakarta|samarinda|pontianak|banjarmasin|gresik|sidoarjo|cilegon|serang|banten|lampung|riau/.test(s)) return 'Indonesia';
   if (/malaysia|kuala lumpur|selangor|miri|sarawak|sabah|johor|penang/.test(s)) return 'Malaysia';
   if (/singapore/.test(s)) return 'Singapore';
   if (/brunei/.test(s)) return 'Brunei';
   if (/australia|perth|brisbane|sydney|melbourne|adelaide|pilbara/.test(s)) return 'Australia';
-  if (/united kingdom|\buk\b|london|aberdeen|scotland|england|manchester/.test(s)) return 'United Kingdom';
+  if (/united kingdom|\buk\b|london|aberdeen|scotland|england|manchester|birmingham/.test(s)) return 'United Kingdom';
   if (/norway|stavanger|oslo|bergen/.test(s)) return 'Norway';
-  if (/netherlands|amsterdam|rotterdam|hague/.test(s)) return 'Netherlands';
-  if (/united states|\busa\b|\bus\b|houston|texas|california|denver|new york/.test(s)) return 'United States';
-  if (/canada|calgary|alberta|toronto|vancouver/.test(s)) return 'Canada';
-  if (/japan|tokyo/.test(s)) return 'Japan';
-  if (/\bza\b|south africa/.test(s)) return 'South Africa';
-  if (/\bde\b|germany|munich|berlin/.test(s)) return 'Germany';
-  if (/\bfr\b|france|paris|pau/.test(s)) return 'France';
-  if (/\bin\b|india|mumbai|bangalore/.test(s)) return 'India';
+  if (/netherlands|amsterdam|rotterdam|hague|utrecht/.test(s)) return 'Netherlands';
+  if (/deutschland|germany|munich|münchen|berlin|frankfurt|hamburg|stuttgart|duisburg|rostock|beckingen|köln|cologne|düsseldorf|\bde\b/.test(s)) return 'Germany';
+  if (/france|paris|lyon|pau|toulouse|marseille|\bfr\b/.test(s)) return 'France';
+  if (/united states|\busa\b|\bus\b|us only|houston|texas|california|denver|new york|seattle|austin|chicago|boston|atlanta|virginia|,\s*(va|ca|tx|ny|fl|il|wa|ma|co|nc|ga|pa|oh|nj|az|md|mn|or|ut)\b/.test(s)) return 'United States';
+  if (/canada|calgary|alberta|toronto|vancouver|montreal|ontario/.test(s)) return 'Canada';
+  if (/japan|tokyo|osaka/.test(s)) return 'Japan';
+  if (/\bza\b|south africa|johannesburg|cape town/.test(s)) return 'South Africa';
+  if (/\bin\b|india|mumbai|bangalore|bengaluru|hyderabad|pune|delhi|chennai/.test(s)) return 'India';
+  if (/philippines|manila|cebu|makati/.test(s)) return 'Philippines';
+  if (/vietnam|ho chi minh|hanoi/.test(s)) return 'Vietnam';
+  if (/thailand|bangkok/.test(s)) return 'Thailand';
+  if (/\bmm\b|myanmar|yangon/.test(s)) return 'Myanmar';
+  if (/slovenia|ljubljana/.test(s)) return 'Slovenia';
   if (/remote|worldwide|anywhere|global/.test(s)) return 'Remote Global';
-  const tail = locationStr ? locationStr.split(',').pop().trim() : '';
-  if (/^[a-z]{2}\s+[a-z]{2}$/i.test(tail)) return tail.slice(0, 2).toUpperCase();
-  return tail.slice(0, 28) || 'Global';
+  return 'Other';
+}
+
+export function extractRequestedCountries(locations = []) {
+  const countries = new Set();
+  let wantsGlobalRemote = false;
+
+  for (const loc of locations || []) {
+    const lower = String(loc || '').toLowerCase().trim();
+    if (!lower) continue;
+    if (/worldwide|anywhere|global|remote\s*worldwide/.test(lower)) {
+      wantsGlobalRemote = true;
+      continue;
+    }
+    const c = detectCountryTag(loc);
+    if (c === 'Remote Global') {
+      wantsGlobalRemote = true;
+    } else if (c !== 'Other') {
+      countries.add(c);
+    }
+  }
+  return { countries: [...countries], wantsGlobalRemote };
+}
+
+export function jobMatchesRequestedLocations(job, locations = []) {
+  if (!locations || locations.length === 0) return true;
+  const { countries, wantsGlobalRemote } = extractRequestedCountries(locations);
+  if (countries.length === 0 && wantsGlobalRemote) return true;
+
+  const jobCountry = job.country || detectCountryTag(job.location);
+  const jobLocLower = `${job.location || ''} ${jobCountry}`.toLowerCase();
+
+  // Direct country match
+  if (countries.some((c) => c.toLowerCase() === jobCountry.toLowerCase())) {
+    return true;
+  }
+
+  // Direct city/location substring match (for custom user cities)
+  if (
+    locations.some((loc) => {
+      const clean = String(loc || '').toLowerCase().replace(/^remote\s+/i, '').trim();
+      return clean.length >= 3 && !/worldwide|global|anywhere/.test(clean) && jobLocLower.includes(clean);
+    })
+  ) {
+    return true;
+  }
+
+  // Only allow Remote Global jobs if user explicitly selected Remote Worldwide
+  if (wantsGlobalRemote && jobCountry === 'Remote Global' && !/\bus\s*only\b|\beu\s*only\b|\buk\s*only\b/i.test(jobLocLower)) {
+    return true;
+  }
+
+  return false;
 }
 
 function attachCorporateMetadata(job) {
@@ -952,13 +1007,17 @@ export async function fetchAllEnabledJobSources({ roles = [], locations = [], en
   const rawInput = (roles.length ? roles : ['Geophysicist']).join(', ');
   const expandedTerms = await expandSearchTermsSmart(rawInput);
 
+  const { countries: requestedCountries, wantsGlobalRemote } = extractRequestedCountries(locations);
+  const wantsWestOrRemote =
+    wantsGlobalRemote ||
+    requestedCountries.some((c) => ['United States', 'United Kingdom', 'Germany', 'France', 'Netherlands', 'Norway', 'Canada'].includes(c));
+
   const active = new Set(
     enabledSources.length
       ? enabledSources
       : ['linkedin', 'jobstreet', 'kalibrr', 'smartrecruiters', 'corporate_portals', 'remotive', 'remoteok', 'jobicy', 'himalayas', 'arbeitnow']
   );
 
-  // Ensure our new regional & global corporate engines are always included if legacy config is passed
   active.add('jobstreet');
   active.add('kalibrr');
   active.add('smartrecruiters');
@@ -970,11 +1029,16 @@ export async function fetchAllEnabledJobSources({ roles = [], locations = [], en
   if (active.has('kalibrr')) tasks.push({ name: 'kalibrr', promise: searchKalibrr(expandedTerms, locations) });
   if (active.has('smartrecruiters')) tasks.push({ name: 'smartrecruiters', promise: searchSmartRecruitersGlobal(expandedTerms, locations) });
   if (active.has('corporate_portals')) tasks.push({ name: 'corporate_portals', promise: searchCorporatePortals(expandedTerms, locations) });
-  if (active.has('remoteok')) tasks.push({ name: 'remoteok', promise: searchRemoteOk(expandedTerms) });
-  if (active.has('remotive')) tasks.push({ name: 'remotive', promise: searchRemotive(expandedTerms) });
-  if (active.has('jobicy')) tasks.push({ name: 'jobicy', promise: searchJobicy(expandedTerms) });
-  if (active.has('himalayas')) tasks.push({ name: 'himalayas', promise: searchHimalayas(expandedTerms) });
-  if (active.has('arbeitnow')) tasks.push({ name: 'arbeitnow', promise: searchArbeitnow(expandedTerms) });
+
+  // Only query US/European remote boards when user explicitly selects Remote Worldwide or US/Europe!
+  if (wantsWestOrRemote) {
+    if (active.has('remoteok')) tasks.push({ name: 'remoteok', promise: searchRemoteOk(expandedTerms) });
+    if (active.has('remotive')) tasks.push({ name: 'remotive', promise: searchRemotive(expandedTerms) });
+    if (active.has('jobicy')) tasks.push({ name: 'jobicy', promise: searchJobicy(expandedTerms) });
+    if (active.has('himalayas')) tasks.push({ name: 'himalayas', promise: searchHimalayas(expandedTerms) });
+    if (active.has('arbeitnow')) tasks.push({ name: 'arbeitnow', promise: searchArbeitnow(expandedTerms) });
+  }
+
   if (active.has('serpapi') && getSetting('serpapi_key')) tasks.push({ name: 'serpapi', promise: searchSerpApiGoogleJobs(expandedTerms, locations) });
   if (active.has('jsearch') && getSetting('rapidapi_jsearch_key')) tasks.push({ name: 'jsearch', promise: searchRapidApiJSearch(expandedTerms, locations) });
   if (active.has('jooble') && getSetting('jooble_api_key')) tasks.push({ name: 'jooble', promise: searchJooble(expandedTerms, locations) });
@@ -986,14 +1050,16 @@ export async function fetchAllEnabledJobSources({ roles = [], locations = [], en
   settled.forEach((res, idx) => {
     const sourceName = tasks[idx].name;
     if (res.status === 'fulfilled') {
-      sourceSummary[sourceName] = { ok: true, count: res.value.length };
-      rawJobs.push(...res.value);
+      const strictlyMatched = res.value
+        .map((job) => attachCorporateMetadata(job))
+        .filter((job) => jobMatchesRequestedLocations(job, locations));
+      sourceSummary[sourceName] = { ok: true, count: strictlyMatched.length };
+      rawJobs.push(...strictlyMatched);
     } else {
       sourceSummary[sourceName] = { ok: false, count: 0, error: res.reason?.message || 'Fetch error' };
     }
   });
 
-  // Extract JD emails + enrich with Corporate Directory, Country Tag, Career Portal & LinkedIn HR X-Ray Links
   const enrichedJobs = rawJobs.map((job) => {
     const emails = extractEmailsFromText(job.description || '');
     if (emails.length > 0 && !job.hr_email) {
@@ -1006,10 +1072,10 @@ export async function fetchAllEnabledJobSources({ roles = [], locations = [], en
         mxValid: true,
       }));
     }
-    return attachCorporateMetadata(job);
+    return job;
   });
 
-  return { jobs: enrichedJobs, sourceSummary, expandedTerms };
+  return { jobs: enrichedJobs, sourceSummary, expandedTerms, requestedCountries };
 }
 
 export async function parseJobFromUrl(url) {

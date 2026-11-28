@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,8 +55,27 @@ app.use((err, _req, res, _next) => {
   res.status(err.status || 500).json({ error: err.message || 'Terjadi kesalahan pada server.' });
 });
 
+function getLanIps() {
+  const nets = os.networkInterfaces();
+  const ips = [];
+  for (const list of Object.values(nets)) {
+    for (const net of list || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        ips.push(net.address);
+      }
+    }
+  }
+  return ips;
+}
+
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`LamarFlow Backend running on http://localhost:${PORT}`);
+  console.log(`\n==================================================`);
+  console.log(`  LamarFlow Server AKTIF!`);
+  console.log(`  Local PC  : http://localhost:${PORT}`);
+  for (const ip of getLanIps()) {
+    console.log(`  Wi-Fi/HP  : http://${ip}:${PORT}`);
+  }
+  console.log(`==================================================\n`);
   logActivity('system', `Server LamarFlow aktif di port ${PORT}.`, 'info');
   syncSchedulerFromConfig();
 });

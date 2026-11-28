@@ -1,0 +1,33 @@
+@echo off
+title LamarFlow Public Online Server (Cloudflare Tunnel)
+echo ==================================================================
+echo   LAMARFLOW - ONLINE KE INTERNET DARI KOMPUTER SENDIRI (GRATIS)
+echo ==================================================================
+echo.
+echo [1/3] Membangun Production Build...
+call npm run build
+if errorlevel 1 (
+  echo Gagal build! Jalankan dulu: npm run install:all
+  pause
+  exit /b 1
+)
+
+echo.
+echo [2/3] Menyalakan server LamarFlow di background (Port 3001)...
+start "LamarFlow-API" /min cmd /c "set NODE_ENV=production && node server/index.js"
+timeout /t 3 /nobreak >nul
+
+echo.
+echo [3/3] Membuka Public HTTPS Tunnel (Cloudflare)...
+echo       Link publik https://xxxx.trycloudflare.com akan muncul di bawah!
+echo       Link tersebut bisa langsung dibuka dari HP / luar rumah.
+echo.
+
+where cloudflared >nul 2>nul
+if %errorlevel%==0 (
+  cloudflared tunnel --url http://localhost:3001
+) else (
+  echo cloudflared belum terinstall global, menjalankan otomatis via npx...
+  npx -y cloudflared tunnel --url http://localhost:3001
+)
+pause

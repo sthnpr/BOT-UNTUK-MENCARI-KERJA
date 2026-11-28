@@ -181,10 +181,13 @@ function initSchema() {
   ensureColumn('profile', 'cv_tailor_mode', "TEXT DEFAULT 'surgical'");
   ensureColumn('profile', 'projects_json', "TEXT DEFAULT '[]'");
   ensureColumn('profile', 'organizations_json', "TEXT DEFAULT '[]'");
+  ensureColumn('profile', 'search_criteria_json', "TEXT DEFAULT '{}'");
 
   ensureColumn('jobs', 'country', "TEXT DEFAULT ''");
   ensureColumn('jobs', 'career_portal_url', "TEXT DEFAULT ''");
   ensureColumn('jobs', 'linkedin_hr_url', "TEXT DEFAULT ''");
+  ensureColumn('jobs', 'experience_level', "TEXT DEFAULT 'mid'");
+  ensureColumn('jobs', 'salary_monthly_idr', 'INTEGER DEFAULT 0');
 
   ensureColumn('applications', 'use_original_pdf', 'INTEGER DEFAULT 0');
 
@@ -217,8 +220,23 @@ export function safeJsonParse(str, fallback) {
   }
 }
 
+export const DEFAULT_SEARCH_CRITERIA = {
+  mode: 'criteria', // 'criteria' (tanpa CV) | 'cv' (berbasis Master CV)
+  years_experience: 'fresh_grad', // 'fresh_grad' | '1-2' | '3-5' | '5+'
+  experience_summary: '', // pengalaman kerja/magang/bidang
+  education_level: 'S1', // 'SMA/SMK' | 'D3' | 'S1' | 'S2' | 'S3'
+  university: '',
+  major: '',
+  gpa: '',
+  salary_min_jt: '', // dalam juta Rupiah/bulan
+  salary_max_jt: '',
+  preferred_work_types: ['full-time', 'hybrid', 'remote'],
+  skills_quick: '',
+};
+
 export function getProfile() {
   const row = db.prepare(`SELECT * FROM profile WHERE id = 1`).get();
+  const parsedCriteria = safeJsonParse(row.search_criteria_json, {});
   return {
     id: row.id,
     full_name: row.full_name || '',
@@ -235,6 +253,7 @@ export function getProfile() {
     cv_file_path: row.cv_file_path || '',
     has_original_pdf: Boolean(row.cv_file_path && row.cv_file_path.toLowerCase().endsWith('.pdf') && fs.existsSync(row.cv_file_path)),
     cv_tailor_mode: row.cv_tailor_mode || 'surgical',
+    search_criteria: { ...DEFAULT_SEARCH_CRITERIA, ...parsedCriteria },
     skills: safeJsonParse(row.skills_json, []),
     experience: safeJsonParse(row.experience_json, []),
     projects: safeJsonParse(row.projects_json, []),
@@ -255,13 +274,21 @@ export function getProfile() {
 
 export function updateProfile(data) {
   const current = getProfile();
-  const merged = { ...current, ...data };
+  const merged = {
+    ...current,
+    ...data,
+    search_criteria: {
+      ...DEFAULT_SEARCH_CRITERIA,
+      ...(current.search_criteria || {}),
+      ...(data?.search_criteria || {}),
+    },
+  };
   db.prepare(`
     UPDATE profile SET
       full_name = ?, email = ?, phone = ?, location = ?,
       linkedin_url = ?, portfolio_url = ?, github_url = ?,
       headline = ?, summary = ?, raw_cv_text = ?, cv_filename = ?,
-      cv_file_path = ?, cv_tailor_mode = ?,
+      cv_file_path = ?, cv_tailor_mode = ?, search_criteria_json = ?,
       skills_json = ?, experience_json = ?, projects_json = ?, organizations_json = ?,
       education_json = ?, certifications_json = ?, languages_json = ?,
       target_roles_json = ?, target_locations_json = ?, work_types_json = ?,
@@ -282,6 +309,7 @@ export function updateProfile(data) {
     merged.cv_filename || '',
     merged.cv_file_path || '',
     merged.cv_tailor_mode || 'surgical',
+    JSON.stringify(merged.search_criteria || DEFAULT_SEARCH_CRITERIA),
     JSON.stringify(merged.skills || []),
     JSON.stringify(merged.experience || []),
     JSON.stringify(merged.projects || []),

@@ -240,6 +240,7 @@ export default function App() {
                 profile={profile}
                 onReloadAll={loadAll}
                 onOpenApplication={handleOpenApplication}
+                onNavigate={setActiveTab}
                 notify={notify}
               />
             )}

@@ -51,6 +51,7 @@ export const api = {
     request(`/api/jobs/${jobId}/find-hr`, { method: 'POST', body: JSON.stringify({ company_domain }) }),
   updateJob: (jobId, patch) => request(`/api/jobs/${jobId}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteJob: (jobId) => request(`/api/jobs/${jobId}`, { method: 'DELETE' }),
+  clearUnappliedJobs: () => request('/api/jobs/clear-unapplied', { method: 'DELETE' }),
 
   // Applications
   getApplications: (status = 'all') =>

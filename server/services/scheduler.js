@@ -177,12 +177,15 @@ export function upsertDiscoveredJobs(rawJobs = [], profile) {
   const insertStmt = db.prepare(`
     INSERT INTO jobs (
       external_id, source, title, company, company_domain, company_logo,
-      location, country, work_type, salary, url, career_portal_url, linkedin_hr_url,
+      location, country, work_type, salary, experience_level, salary_monthly_idr,
+      url, career_portal_url, linkedin_hr_url,
       description, tags_json, posted_at,
       match_score, match_reasons_json, hr_email, hr_email_confidence, hr_candidates_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(external_id) DO UPDATE SET
       country = COALESCE(NULLIF(excluded.country, ''), jobs.country),
+      experience_level = excluded.experience_level,
+      salary_monthly_idr = CASE WHEN excluded.salary_monthly_idr > 0 THEN excluded.salary_monthly_idr ELSE jobs.salary_monthly_idr END,
       career_portal_url = COALESCE(NULLIF(excluded.career_portal_url, ''), jobs.career_portal_url),
       linkedin_hr_url = COALESCE(NULLIF(excluded.linkedin_hr_url, ''), jobs.linkedin_hr_url),
       hr_email = COALESCE(NULLIF(jobs.hr_email, ''), excluded.hr_email),
@@ -209,6 +212,8 @@ export function upsertDiscoveredJobs(rawJobs = [], profile) {
       job.country || '',
       job.work_type || '',
       job.salary || '',
+      match.experience_level || 'mid',
+      match.salary_monthly_idr || 0,
       job.url || '',
       job.career_portal_url || '',
       job.linkedin_hr_url || '',

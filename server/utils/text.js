@@ -98,21 +98,140 @@ export function extractEmailsFromText(text = '') {
   return [...unique];
 }
 
+export function detectExperienceLevel(title = '', description = '') {
+  const t = String(title || '').toLowerCase();
+  const d = String(description || '').toLowerCase().slice(0, 1500);
+
+  if (/\b(intern|internship|magang|student|werkstudent|trainee|management trainee|\bmt\b|graduate|fresh\s*grad|early\s*career|entry[\s-]level)\b/i.test(t)) {
+    return 'fresh_grad';
+  }
+  if (/\b(director|vp|vice president|head of|chief|gm|general manager|superintendent|principal|manager)\b/i.test(t)) {
+    return 'manager';
+  }
+  if (/\b(senior|sr\.?|lead|staff|specialist|expert|advisor)\b/i.test(t)) {
+    return 'senior';
+  }
+  if (/\b(junior|jr\.?|associate|officer|assistant)\b/i.test(t)) {
+    return 'junior';
+  }
+  if (/\b(fresh\s*graduate|lulusan\s*baru|0[\s-]1\s*(?:year|tahun)|no\s*experience)\b/i.test(d)) {
+    return 'fresh_grad';
+  }
+  if (/\b([5-9]|1\d)\+?\s*(?:years?|tahun)\b/i.test(d)) {
+    return 'senior';
+  }
+  if (/\b([12])\s*[-–]\s*[23]\s*(?:years?|tahun)\b/i.test(d)) {
+    return 'junior';
+  }
+  return 'mid';
+}
+
+export function parseMonthlySalaryIdr(salaryStr = '') {
+  const raw = String(salaryStr || '').trim();
+  if (!raw) return 0;
+  const lower = raw.toLowerCase();
+
+  // Extract numbers like 10.000.000 or 10,000,000 or 75000 or 12jt
+  const isUsd = /usd|\$/i.test(lower);
+  const isMyr = /myr|rm\s*\d/i.test(lower);
+  const isSgd = /sgd|s\$/i.test(lower);
+  const isAud = /aud|a\$/i.test(lower);
+  const isSar = /sar|riyal/i.test(lower);
+  const isYearly = /\/\s*yr|per\s*year|annual|yearly|\/\s*year/i.test(lower);
+
+  const jtMatch = lower.match(/(\d+(?:[.,]\d+)?)\s*(?:jt|juta|m\b)/i);
+  if (jtMatch && !isUsd && !isAud && !isSgd) {
+    const val = parseFloat(jtMatch[1].replace(',', '.'));
+    return Number.isFinite(val) ? Math.round(val * 1_000_000) : 0;
+  }
+
+  const numMatches = raw.match(/\d[\d.,]{1,14}/g) || [];
+  const nums = numMatches
+    .map((m) => {
+      // Indonesian thousands separator: 10.000.000 -> 10000000
+      if (/^\d{1,3}(\.\d{3})+$/.test(m)) return Number(m.replace(/\./g, ''));
+      if (/^\d{1,3}(,\d{3})+$/.test(m)) return Number(m.replace(/,/g, ''));
+      return Number(m.replace(/,/g, ''));
+    })
+    .filter((n) => Number.isFinite(n) && n > 0);
+
+  if (nums.length === 0) return 0;
+  // Take highest number in range (or single value) as representative upper monthly value
+  let amount = nums.length >= 2 ? Math.round((nums[0] + nums[1]) / 2) : nums[0];
+
+  if (isUsd) {
+    if (isYearly || amount > 15000) amount = amount / 12;
+    return Math.round(amount * 16000);
+  }
+  if (isMyr) {
+    if (isYearly || amount > 30000) amount = amount / 12;
+    return Math.round(amount * 3600);
+  }
+  if (isSgd) {
+    if (isYearly || amount > 30000) amount = amount / 12;
+    return Math.round(amount * 12000);
+  }
+  if (isAud) {
+    if (isYearly || amount > 30000) amount = amount / 12;
+    return Math.round(amount * 10500);
+  }
+  if (isSar) {
+    if (isYearly || amount > 60000) amount = amount / 12;
+    return Math.round(amount * 4250);
+  }
+
+  // IDR default
+  if (amount > 0 && amount < 500) {
+    // e.g. "10 - 15" juta shorthand
+    amount = amount * 1_000_000;
+  }
+  if (isYearly && amount > 50_000_000) {
+    amount = amount / 12;
+  }
+  return Math.round(amount);
+}
+
 export function computeJobMatch(profile, job) {
   const reasons = [];
+  const criteria = profile.search_criteria || {};
+  const useCriteriaMode = criteria.mode === 'criteria' || !(profile.raw_cv_text || '').trim();
+
   const rawTargetRoles = (profile.target_roles || []).map((r) => r.trim()).filter(Boolean);
   const expandedRoles = [...new Set(rawTargetRoles.flatMap((r) => expandSearchTerms(r)))].map((r) => r.toLowerCase());
   const targetLocations = (profile.target_locations || []).map((l) => l.toLowerCase().trim()).filter(Boolean);
-  const profileSkills = (profile.skills || []).map((s) => s.toLowerCase().trim()).filter(Boolean);
-  const rawCvLower = (profile.raw_cv_text || '').toLowerCase();
+
+  const quickSkills = String(criteria.skills_quick || '')
+    .split(/[,;]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  const profileSkills = [
+    ...(profile.skills || []).map((s) => s.toLowerCase().trim()),
+    ...quickSkills,
+  ].filter(Boolean);
+
+  const criteriaContextText = [
+    criteria.experience_summary || '',
+    criteria.major || '',
+    criteria.university || '',
+    criteria.skills_quick || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const rawCvLower = useCriteriaMode
+    ? `${criteriaContextText} ${(profile.raw_cv_text || '').toLowerCase()}`
+    : (profile.raw_cv_text || '').toLowerCase();
 
   const titleLower = (job.title || '').toLowerCase();
-  const locLower = (job.location || '').toLowerCase();
+  const locLower = `${job.location || ''} ${job.country || ''}`.toLowerCase();
   const descText = `${job.title || ''} ${job.description || ''} ${(job.tags || []).join(' ')}`;
   const jobKeywords = extractKeywords(descText, 24);
+  const jobLevel = job.experience_level || detectExperienceLevel(job.title, job.description);
+  const jobSalaryIdr = job.salary_monthly_idr || parseMonthlySalaryIdr(job.salary);
 
-  // 1. Role title alignment with bilingual synonym expansion (0 - 40 pts)
-  let roleScore = 12;
+  // 1. Role title alignment with bilingual synonym expansion (0 - 38 pts)
+  let roleScore = 14;
   if (expandedRoles.length > 0) {
     let bestRoleHit = 0;
     let matchedRoleLabel = '';
@@ -135,66 +254,95 @@ export function computeJobMatch(profile, job) {
         }
       }
     }
-    roleScore = Math.round(bestRoleHit * 40);
+    roleScore = Math.round(bestRoleHit * 38);
     if (bestRoleHit >= 0.7) {
-      reasons.push(`Cocok dengan bidang "${matchedRoleLabel}"`);
+      reasons.push(`Cocok bidang "${matchedRoleLabel}"`);
     } else if (bestRoleHit >= 0.35) {
       reasons.push(`Relevan dengan "${matchedRoleLabel}"`);
     }
   }
 
-  // 2. Skill & CV keyword overlap (0 - 40 pts)
+  // 2. Skill / Major / Experience / CV keyword overlap (0 - 30 pts)
   const matchedKeywords = [];
   const missingKeywords = [];
   for (const kw of jobKeywords) {
     const inSkills = profileSkills.some((s) => s === kw || s.includes(kw) || kw.includes(s));
-    const inCv = rawCvLower.includes(kw);
-    if (inSkills || inCv) {
+    const inText = rawCvLower.includes(kw);
+    if (inSkills || inText) {
       matchedKeywords.push(kw);
     } else {
       missingKeywords.push(kw);
     }
   }
 
-  let skillScore = 15;
-  if (jobKeywords.length > 0) {
-    const ratio = Math.min(1, matchedKeywords.length / Math.max(4, Math.min(12, jobKeywords.length)));
-    skillScore = Math.round(ratio * 40);
+  let skillScore = 14;
+  if (jobKeywords.length > 0 && (profileSkills.length > 0 || rawCvLower.trim().length > 10)) {
+    const ratio = Math.min(1, matchedKeywords.length / Math.max(3, Math.min(10, jobKeywords.length)));
+    skillScore = Math.round(ratio * 30);
     if (matchedKeywords.length > 0) {
-      reasons.push(`${matchedKeywords.length} keyword/skill cocok (${matchedKeywords.slice(0, 4).join(', ')})`);
+      reasons.push(`${matchedKeywords.length} kecocokan (${matchedKeywords.slice(0, 3).join(', ')})`);
     }
   }
 
-  // 3. Location / Remote alignment (0 - 20 pts)
-  let locationScore = 10;
+  // 3. Experience Level & Salary Expectation Alignment (0 - 16 pts)
+  let levelScore = 10;
+  const userExp = criteria.years_experience || profile.experience_level || '';
+  if (userExp) {
+    const levelMap = {
+      fresh_grad: ['fresh_grad', 'junior'],
+      '1-2': ['junior', 'mid', 'fresh_grad'],
+      '3-5': ['mid', 'senior'],
+      '5+': ['senior', 'manager'],
+      mid: ['mid', 'junior', 'senior'],
+    };
+    const idealLevels = levelMap[userExp] || ['mid'];
+    if (idealLevels[0] === jobLevel) {
+      levelScore = 16;
+      reasons.push(`Level pengalaman pas (${jobLevel.replace('_', ' ')})`);
+    } else if (idealLevels.includes(jobLevel)) {
+      levelScore = 12;
+    } else {
+      levelScore = 5;
+    }
+  }
+
+  // Bonus / penalty for salary expectation if both job salary & user min salary exist
+  const minSalJt = Number(criteria.salary_min_jt || 0);
+  if (minSalJt > 0 && jobSalaryIdr > 0) {
+    if (jobSalaryIdr >= minSalJt * 1_000_000) {
+      levelScore = Math.min(18, levelScore + 3);
+      reasons.push('Gaji memenuhi target');
+    } else {
+      levelScore = Math.max(2, levelScore - 4);
+    }
+  }
+
+  // 4. Location alignment (0 - 16 pts)
+  let locationScore = 8;
   if (targetLocations.length > 0) {
-    const isRemoteJob = /remote|anywhere|worldwide|wfh|work from home|apac|asia|indonesia/i.test(locLower + ' ' + (job.work_type || ''));
-    const wantsRemote = targetLocations.some((l) => /remote|anywhere|wfh/i.test(l));
+    const isRemoteJob = /remote|anywhere|worldwide|wfh|work from home/i.test(locLower + ' ' + (job.work_type || ''));
+    const wantsRemote = targetLocations.some((l) => /remote|anywhere|worldwide|wfh/i.test(l));
     const exactLocMatch = targetLocations.find((l) => {
       const cleanLoc = l.replace(/remote\s*/i, '').trim();
       return cleanLoc && locLower.includes(cleanLoc);
     });
 
     if (exactLocMatch) {
-      locationScore = 20;
+      locationScore = 16;
       reasons.push(`Lokasi cocok (${job.location})`);
-    } else if (locLower.includes('indonesia')) {
-      locationScore = 18;
-      reasons.push(`Berlokasi di Indonesia (${job.location})`);
     } else if (isRemoteJob && wantsRemote) {
-      locationScore = 18;
-      reasons.push(`Mendukung Remote / APAC (${job.location || 'Remote'})`);
-    } else if (isRemoteJob) {
-      locationScore = 13;
-      reasons.push(`Tersedia opsi Remote`);
+      locationScore = 14;
+      reasons.push('Mendukung Remote');
     } else {
-      locationScore = 4;
+      locationScore = 2;
     }
   }
 
-  const score = Math.max(10, Math.min(99, roleScore + skillScore + locationScore));
+  const score = Math.max(12, Math.min(99, roleScore + skillScore + levelScore + locationScore));
   return {
     score,
+    experience_level: jobLevel,
+    salary_monthly_idr: jobSalaryIdr,
     reasons,
     matchedKeywords: matchedKeywords.slice(0, 15),
     missingKeywords: missingKeywords.slice(0, 12),

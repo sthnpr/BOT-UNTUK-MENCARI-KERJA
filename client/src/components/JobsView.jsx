@@ -12,14 +12,50 @@ import {
   Trash2,
   CheckCircle2,
   Link2,
-  BookmarkPlus,
   Globe2,
+  SlidersHorizontal,
+  Users,
+  FileUser,
+  ClipboardList,
+  RotateCcw,
   ChevronDown,
   ChevronUp,
-  Users,
+  Briefcase,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import LocationPicker from './LocationPicker.jsx';
+
+const LEVEL_LABELS = {
+  fresh_grad: 'Fresh Grad / MT / Magang',
+  junior: 'Junior (1–2 thn)',
+  mid: 'Mid-Level (3–5 thn)',
+  senior: 'Senior / Specialist',
+  manager: 'Manager / Lead',
+};
+
+const WORK_TYPE_LABELS = {
+  'full-time': 'Full-time / WFO',
+  hybrid: 'Hybrid',
+  remote: 'Remote / WFH',
+  intern: 'Magang / Trainee',
+  contract: 'Kontrak / Project',
+};
+
+const SOURCE_LABELS = {
+  jobstreet: 'JobStreet / SEEK',
+  linkedin: 'LinkedIn',
+  kalibrr: 'Kalibrr',
+  corporate_portals: 'Portal Resmi Korporat',
+  smartrecruiters: 'SmartRecruiters ATS',
+  remoteok: 'RemoteOK',
+  remotive: 'Remotive',
+  jobicy: 'Jobicy',
+  himalayas: 'Himalayas',
+  arbeitnow: 'Arbeitnow',
+  serpapi: 'Google Jobs',
+  jsearch: 'JSearch',
+  manual: 'Manual / CSV',
+};
 
 const CONFIDENCE_LABELS = {
   verified_jd: { label: 'JD Verified', cls: 'badge--success' },
@@ -30,20 +66,17 @@ const CONFIDENCE_LABELS = {
   none: { label: '-', cls: 'badge--neutral' },
 };
 
-const SOURCE_LABELS = {
-  linkedin: 'LinkedIn',
-  jobstreet: 'JobStreet / SEEK',
-  kalibrr: 'Kalibrr',
-  smartrecruiters: 'SmartRecruiters',
-  corporate_portals: 'Official Portal',
-  remoteok: 'RemoteOK',
-  remotive: 'Remotive',
-  jobicy: 'Jobicy',
-  himalayas: 'Himalayas',
-  arbeitnow: 'Arbeitnow',
-  serpapi: 'Google Jobs',
-  jsearch: 'JSearch',
-  manual: 'Manual',
+const DEFAULT_CRITERIA = {
+  mode: 'criteria',
+  years_experience: 'fresh_grad',
+  experience_summary: '',
+  education_level: 'S1',
+  university: '',
+  major: '',
+  gpa: '',
+  salary_min_jt: '',
+  salary_max_jt: '',
+  skills_quick: '',
 };
 
 export default function JobsView({
@@ -51,26 +84,50 @@ export default function JobsView({
   profile,
   onReloadAll,
   onOpenApplication,
+  onNavigate,
   notify,
 }) {
+  // Dual-Mode Search State (Sistem 1: Kriteria Cepat tanpa CV vs Sistem 2: Master CV)
+  const [criteria, setCriteria] = useState(() => ({
+    ...DEFAULT_CRITERIA,
+    ...(profile?.search_criteria || {}),
+  }));
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLocations, setSelectedLocations] = useState(() =>
-    profile?.target_locations?.length
-      ? profile.target_locations
-      : ['Indonesia', 'Saudi Arabia', 'United Arab Emirates', 'Malaysia']
+    profile?.target_locations?.length ? profile.target_locations : ['Indonesia']
   );
-  const [mapOpen, setMapOpen] = useState(true);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [replaceResults, setReplaceResults] = useState(true);
 
-  const [countryFilter, setCountryFilter] = useState('all');
-  const [sourceFilter, setSourceFilter] = useState('all');
-  const [minScore, setMinScore] = useState(0);
+  // Shopee / Tokopedia Sidebar Filters
+  const [filterCountries, setFilterCountries] = useState([]);
+  const [filterCity, setFilterCity] = useState('');
+  const [filterLevels, setFilterLevels] = useState([]);
+  const [filterWorkTypes, setFilterWorkTypes] = useState([]);
+  const [filterSources, setFilterSources] = useState([]);
+  const [salaryMinInput, setSalaryMinInput] = useState('');
+  const [salaryMaxInput, setSalaryMaxInput] = useState('');
+  const [appliedMinSal, setAppliedMinSal] = useState(0);
+  const [appliedMaxSal, setAppliedMaxSal] = useState(0);
+  const [filterHasSalary, setFilterHasSalary] = useState(false);
+  const [filterHasHrEmail, setFilterHasHrEmail] = useState(false);
+  const [filterMinScore, setFilterMinScore] = useState(0);
+  const [sortBy, setSortBy] = useState('match');
 
+  // Results & Facets
   const [displayJobs, setDisplayJobs] = useState(initialJobs || []);
-  const [countryCounts, setCountryCounts] = useState({});
-  const [expandedTerms, setExpandedTerms] = useState([]);
-  const [lastSummary, setLastSummary] = useState(null);
+  const [totalUnfiltered, setTotalUnfiltered] = useState((initialJobs || []).length);
+  const [facets, setFacets] = useState({
+    countries: {},
+    experienceLevels: {},
+    workTypes: {},
+    sources: {},
+    withSalary: 0,
+    withHrEmail: 0,
+  });
   const [searching, setSearching] = useState(false);
 
+  // Per-card actions & manual import modal
   const [busyJobId, setBusyJobId] = useState(null);
   const [busyAction, setBusyAction] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -89,27 +146,80 @@ export default function JobsView({
     description: '',
   });
 
-  const fetchFilteredJobs = useCallback(async (q, src, country, score) => {
+  const toggleInArray = (setter, val) => {
+    setter((prev) => (prev.includes(val) ? prev.filter((x) => x !== val) : [...prev, val]));
+  };
+
+  const fetchFilteredJobs = useCallback(async () => {
     try {
-      const res = await api.getJobs({ q, source: src, country, minScore: score });
+      const res = await api.getJobs({
+        q: searchQuery.trim(),
+        countries: filterCountries.join(','),
+        city: filterCity.trim(),
+        experienceLevels: filterLevels.join(','),
+        workTypes: filterWorkTypes.join(','),
+        sources: filterSources.join(','),
+        minSalaryJt: appliedMinSal || undefined,
+        maxSalaryJt: appliedMaxSal || undefined,
+        hasSalary: filterHasSalary ? '1' : undefined,
+        hasHrEmail: filterHasHrEmail ? '1' : undefined,
+        minScore: filterMinScore || undefined,
+        sort: sortBy,
+      });
       setDisplayJobs(res.jobs || []);
-      setCountryCounts(res.countryCounts || {});
-      if (q.trim()) {
-        setExpandedTerms(res.expandedTerms || []);
-      } else {
-        setExpandedTerms([]);
-      }
+      setTotalUnfiltered(res.totalUnfiltered ?? (res.jobs || []).length);
+      if (res.facets) setFacets(res.facets);
     } catch {
       // ignore transient error
     }
-  }, []);
+  }, [
+    searchQuery,
+    filterCountries,
+    filterCity,
+    filterLevels,
+    filterWorkTypes,
+    filterSources,
+    appliedMinSal,
+    appliedMaxSal,
+    filterHasSalary,
+    filterHasHrEmail,
+    filterMinScore,
+    sortBy,
+  ]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      fetchFilteredJobs(searchQuery, sourceFilter, countryFilter, minScore);
-    }, 160);
+      fetchFilteredJobs();
+    }, 150);
     return () => clearTimeout(timer);
-  }, [searchQuery, sourceFilter, countryFilter, minScore, initialJobs, fetchFilteredJobs]);
+  }, [fetchFilteredJobs, initialJobs]);
+
+  const handleResetFilters = () => {
+    setFilterCountries([]);
+    setFilterCity('');
+    setFilterLevels([]);
+    setFilterWorkTypes([]);
+    setFilterSources([]);
+    setSalaryMinInput('');
+    setSalaryMaxInput('');
+    setAppliedMinSal(0);
+    setAppliedMaxSal(0);
+    setFilterHasSalary(false);
+    setFilterHasHrEmail(false);
+    setFilterMinScore(0);
+    setSortBy('match');
+  };
+
+  const activeFilterCount =
+    filterCountries.length +
+    (filterCity.trim() ? 1 : 0) +
+    filterLevels.length +
+    filterWorkTypes.length +
+    filterSources.length +
+    (appliedMinSal > 0 || appliedMaxSal > 0 ? 1 : 0) +
+    (filterHasSalary ? 1 : 0) +
+    (filterHasHrEmail ? 1 : 0) +
+    (filterMinScore > 0 ? 1 : 0);
 
   const handleLiveSearch = async (e) => {
     e?.preventDefault();
@@ -119,16 +229,29 @@ export default function JobsView({
       const res = await api.searchJobs({
         ...(q ? { query: q } : {}),
         locations: selectedLocations,
+        criteria,
+        replaceResults,
       });
-      setLastSummary(res.sourceSummary);
-      setExpandedTerms(res.expandedTerms || []);
-      setCountryFilter('all');
+
+      // Reset sidebar checkboxes when doing a fresh replaced search so the new results are immediately visible
+      if (replaceResults) {
+        setFilterCountries([]);
+        setFilterSources([]);
+      }
+      // If user typed salary min/max in Sistem 1 criteria, sync them cleanly without hiding unlisted-salary jobs unless requested
+      if (criteria.mode === 'criteria' && criteria.salary_min_jt) {
+        setSalaryMinInput(String(criteria.salary_min_jt));
+      }
+      if (criteria.mode === 'criteria' && criteria.salary_max_jt) {
+        setSalaryMaxInput(String(criteria.salary_max_jt));
+      }
+
       await onReloadAll();
-      await fetchFilteredJobs(q, sourceFilter, 'all', minScore);
+      await fetchFilteredJobs();
       notify(
         res.fetched > 0
-          ? `Radar selesai: ${res.fetched} lowongan ditemukan (${res.added} baru, ${res.hrFound || 0} email HR baru) di ${selectedLocations.length} wilayah!`
-          : `Belum ada lowongan baru untuk "${q || 'target profil'}" di wilayah terpilih.`,
+          ? `Ketemu ${res.fetched} lowongan khusus [${(res.requestedCountries || selectedLocations).join(', ')}] (${res.hrFound || 0} email HR baru).`
+          : `Belum ada lowongan baru untuk "${q || 'target profil'}" di [${selectedLocations.join(', ')}]. Coba kata kunci lebih umum.`,
         res.fetched > 0 ? 'success' : 'info'
       );
     } catch (err) {
@@ -138,20 +261,13 @@ export default function JobsView({
     }
   };
 
-  const handleSaveQueryAsTarget = async () => {
-    if (!profile) return;
-    const q = searchQuery.trim();
+  const handleClearOldJobs = async () => {
     try {
-      const nextRoles = q
-        ? [q, ...(profile.target_roles || []).filter((r) => r.toLowerCase() !== q.toLowerCase())]
-        : profile.target_roles;
-      await api.saveProfile({
-        ...profile,
-        target_roles: nextRoles,
-        target_locations: selectedLocations,
-      });
+      const res = await api.clearUnappliedJobs();
+      handleResetFilters();
       await onReloadAll();
-      notify(`Target "${q || nextRoles.join(', ')}" & ${selectedLocations.length} lokasi disimpan ke Bot 24/7.`, 'success');
+      await fetchFilteredJobs();
+      notify(`${res.deleted || 0} hasil pencarian lama dibersihkan (lamaran aktif tetap aman).`, 'info');
     } catch (err) {
       notify(err.message, 'error');
     }
@@ -163,11 +279,11 @@ export default function JobsView({
     try {
       const res = await api.findHrEmail(job.id);
       await onReloadAll();
-      await fetchFilteredJobs(searchQuery, sourceFilter, countryFilter, minScore);
+      await fetchFilteredJobs();
       notify(
         res.hrInfo.hr_email
-          ? `Email HR ${job.company}: ${res.hrInfo.hr_email} (${res.hrInfo.hr_candidates.length} kandidat)`
-          : `Portal karir & LinkedIn HR ${job.company} telah disiapkan.`,
+          ? `Email HR ${job.company}: ${res.hrInfo.hr_email}`
+          : `Gunakan tombol HR LinkedIn untuk menghubungi rekruter ${job.company}.`,
         res.hrInfo.hr_email ? 'success' : 'info'
       );
     } catch (err) {
@@ -184,7 +300,7 @@ export default function JobsView({
     try {
       const res = await api.tailorJob(job.id);
       await onReloadAll();
-      notify(`CV & Email HR siap untuk ${job.title} @ ${job.company}!`, 'success');
+      notify(`Lamaran & draft email siap untuk ${job.title} @ ${job.company}!`, 'success');
       onOpenApplication(res.application.id);
     } catch (err) {
       notify(err.message, 'error');
@@ -261,296 +377,713 @@ export default function JobsView({
     }
   };
 
-  const totalAcrossCountries = Object.values(countryCounts).reduce((a, b) => a + b, 0);
-  const sortedCountries = Object.entries(countryCounts).sort((a, b) => b[1] - a[1]);
+  const hasMasterCv = Boolean(profile?.raw_cv_text?.trim() || profile?.cv_filename);
+  const countryFacetEntries = Object.entries(facets.countries || {}).sort((a, b) => b[1] - a[1]);
+  const sourceFacetEntries = Object.entries(facets.sources || {}).sort((a, b) => b[1] - a[1]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
-      {/* Futuristic Global Radar Command Bar */}
-      <section className={`search-hero ${searching ? 'search-hero--scanning' : ''}`} aria-label="Global Job Radar">
-        <form className="search-hero__form" onSubmit={handleLiveSearch}>
-          <div className="search-input-wrap">
-            <Search size={17} />
-            <input
-              id="jobs-live-query-input"
-              className="input"
-              placeholder="Ketik bidang kerja (contoh: Geofisika, Geophysicist, Petroleum, Geologist, Mechanical, Backend)..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* TOP PANEL: 2 SISTEM PENCARIAN BERBEDA */}
+      <section className={`search-hero ${searching ? 'search-hero--scanning' : ''}`}>
+        {/* Mode Selector: Sistem 1 (Kriteria Cepat Tanpa CV) vs Sistem 2 (Master CV) */}
+        <div className="dual-mode-bar" role="tablist" aria-label="Pilih Sistem Pencarian">
+          <button
+            id="mode-criteria-btn"
+            type="button"
+            className={`dual-mode-tab ${criteria.mode === 'criteria' ? 'dual-mode-tab--active' : ''}`}
+            onClick={() => setCriteria((prev) => ({ ...prev, mode: 'criteria' }))}
+          >
+            <div className="dual-mode-tab__icon">
+              <ClipboardList size={18} />
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 13.5 }}>Sistem 1 · Cari Pakai Form Kriteria (Tanpa CV)</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                Isi pengalaman, kampus, jurusan, IPK & gaji — langsung cari kerja tanpa harus upload CV dulu
+              </div>
+            </div>
+          </button>
+
+          <button
+            id="mode-cv-btn"
+            type="button"
+            className={`dual-mode-tab ${criteria.mode === 'cv' ? 'dual-mode-tab--active' : ''}`}
+            onClick={() => setCriteria((prev) => ({ ...prev, mode: 'cv' }))}
+          >
+            <div className="dual-mode-tab__icon">
+              <FileUser size={18} />
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 13.5 }}>Sistem 2 · Cocokkan dengan Master CV</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                {hasMasterCv
+                  ? `CV Aktif: ${profile.full_name || profile.cv_filename} (${(profile.skills || []).length} skill)`
+                  : 'Belum ada CV — klik untuk upload di langkah 01 atau pakai Sistem 1'}
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {/* Main Search Form */}
+        <form onSubmit={handleLiveSearch} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="search-hero__form">
+            <div className="search-input-wrap">
+              <Search size={17} />
+              <input
+                id="jobs-live-query-input"
+                className="input"
+                placeholder="Posisi / bidang kerja (misal: Geofisika, Management, Data Analyst, Mining, Backend)..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+
+            <button
+              id="toggle-geo-map-btn"
+              type="button"
+              className="btn btn--secondary"
+              style={{ height: 42 }}
+              onClick={() => setMapOpen((prev) => !prev)}
+            >
+              <Globe2 size={15} color="var(--accent-primary)" />
+              <span>
+                {selectedLocations.length <= 2
+                  ? selectedLocations.join(', ')
+                  : `${selectedLocations[0]} +${selectedLocations.length - 1} lokasi`}
+              </span>
+              {mapOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+
+            <button
+              id="jobs-live-search-btn"
+              type="submit"
+              className="btn btn--primary"
+              style={{ height: 42, padding: '0 22px' }}
+              disabled={searching}
+            >
+              <RefreshCw size={15} className={searching ? 'spin' : ''} />
+              {searching ? 'Mencari...' : 'Cari Lowongan'}
+            </button>
           </div>
 
-          <button
-            id="toggle-geo-map-btn"
-            type="button"
-            className="btn btn--secondary"
-            style={{ height: 42 }}
-            onClick={() => setMapOpen((prev) => !prev)}
-          >
-            <Globe2 size={15} color="var(--accent-primary)" />
-            <span>{selectedLocations.length} Negara/Kota</span>
-            {mapOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </button>
+          {/* SISTEM 1 FORM FIELDS (Experience, University, Major, GPA, Salary Expectation) */}
+          {criteria.mode === 'criteria' ? (
+            <div className="criteria-grid">
+              <div className="field">
+                <label className="field__label" htmlFor="crit-exp-level">Lama Pengalaman</label>
+                <select
+                  id="crit-exp-level"
+                  className="select"
+                  value={criteria.years_experience}
+                  onChange={(e) => setCriteria({ ...criteria, years_experience: e.target.value })}
+                >
+                  <option value="fresh_grad">Fresh Graduate / 0–1 thn / MT</option>
+                  <option value="1-2">Junior (1–2 tahun)</option>
+                  <option value="3-5">Mid-Level (3–5 tahun)</option>
+                  <option value="5+">Senior / Manager (5+ tahun)</option>
+                </select>
+              </div>
 
-          <button
-            id="jobs-live-search-btn"
-            type="submit"
-            className="btn btn--primary"
-            style={{ height: 42, padding: '0 22px' }}
-            disabled={searching}
-          >
-            <RefreshCw size={15} className={searching ? 'spin' : ''} />
-            {searching ? 'Scanning Global Radar...' : 'Scan Global & Portal Resmi'}
-          </button>
+              <div className="field">
+                <label className="field__label" htmlFor="crit-edu">Pendidikan & IPK</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '88px minmax(0, 1fr)', gap: 6 }}>
+                  <select
+                    id="crit-edu"
+                    className="select"
+                    value={criteria.education_level}
+                    onChange={(e) => setCriteria({ ...criteria, education_level: e.target.value })}
+                  >
+                    <option value="SMA/SMK">SMA</option>
+                    <option value="D3">D3</option>
+                    <option value="S1">S1</option>
+                    <option value="S2">S2</option>
+                    <option value="S3">S3</option>
+                  </select>
+                  <input
+                    id="crit-gpa"
+                    className="input"
+                    placeholder="IPK (misal 3.65)"
+                    value={criteria.gpa}
+                    onChange={(e) => setCriteria({ ...criteria, gpa: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="field__label" htmlFor="crit-univ">Universitas / Kampus</label>
+                <input
+                  id="crit-univ"
+                  className="input"
+                  placeholder="misal: UI, ITB, UGM, ITS, UNDIP"
+                  value={criteria.university}
+                  onChange={(e) => setCriteria({ ...criteria, university: e.target.value })}
+                />
+              </div>
+
+              <div className="field">
+                <label className="field__label" htmlFor="crit-major">Jurusan / Bidang Studi</label>
+                <input
+                  id="crit-major"
+                  className="input"
+                  placeholder="misal: Teknik Geofisika, Manajemen"
+                  value={criteria.major}
+                  onChange={(e) => setCriteria({ ...criteria, major: e.target.value })}
+                />
+              </div>
+
+              <div className="field criteria-grid--span2">
+                <label className="field__label" htmlFor="crit-exp-summary">
+                  Pengalaman / Keahlian Utama (dipakai untuk skor kecocokan)
+                </label>
+                <input
+                  id="crit-exp-summary"
+                  className="input"
+                  placeholder="misal: Magang Pertamina, Seismic Processing, Project Management, Excel, Python"
+                  value={criteria.experience_summary}
+                  onChange={(e) => setCriteria({ ...criteria, experience_summary: e.target.value })}
+                />
+              </div>
+
+              <div className="field criteria-grid--span2">
+                <label className="field__label">Ekspektasi Gaji (Rp Juta / Bulan)</label>
+                <div className="salary-range-row">
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    placeholder="Min (cth: 7)"
+                    value={criteria.salary_min_jt}
+                    onChange={(e) => setCriteria({ ...criteria, salary_min_jt: e.target.value })}
+                  />
+                  <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>s/d</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    placeholder="Max (cth: 15)"
+                    value={criteria.salary_max_jt}
+                    onChange={(e) => setCriteria({ ...criteria, salary_max_jt: e.target.value })}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: '10px 14px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border-subtle)',
+                fontSize: 12.5,
+              }}
+            >
+              <div>
+                {hasMasterCv ? (
+                  <span>
+                    Mencocokkan otomatis dengan CV <strong>{profile.full_name || profile.cv_filename}</strong> • Skill utama:{' '}
+                    <span style={{ color: 'var(--accent-primary-ink)' }}>
+                      {(profile.skills || []).slice(0, 6).join(', ') || 'terdeteksi dari CV'}
+                    </span>
+                  </span>
+                ) : (
+                  <span style={{ color: 'var(--status-warning)' }}>
+                    Kamu belum mengunggah Master CV. Upload dulu di menu 01, atau pakai Sistem 1 di sebelah kiri.
+                  </span>
+                )}
+              </div>
+              {onNavigate && (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => onNavigate('profile')}>
+                  {hasMasterCv ? 'Edit Master CV' : 'Upload CV di Menu 01'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Strict location option + optional map toggle */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <label className="filter-check" style={{ padding: 0 }}>
+              <input
+                type="checkbox"
+                checked={replaceResults}
+                onChange={(e) => setReplaceResults(e.target.checked)}
+              />
+              <span>
+                Hanya tampilkan hasil pencarian baru ini (bersihkan negara/pencarian lama yang belum dilamar)
+              </span>
+            </label>
+            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              Filter lokasi ketat aktif — hanya negara terpilih yang masuk hasil
+            </span>
+          </div>
         </form>
 
-        {/* Interactive World Map & Multi-Country/City Selector */}
+        {/* Collapsible Map & Multi-Country Picker */}
         {mapOpen && (
           <LocationPicker
             selected={selectedLocations}
             onChange={setSelectedLocations}
           />
         )}
+      </section>
 
-        {/* Smart bilingual expansion + save to 24/7 bot */}
-        {(expandedTerms.length > 0 || selectedLocations.length > 0) && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12, color: 'var(--ink-secondary)' }}>
-              {expandedTerms.length > 0 && (
-                <>
-                  <span>Query Pintar:</span>
-                  {expandedTerms.slice(0, 6).map((t) => (
-                    <span key={t} className="badge badge--accent">{t}</span>
-                  ))}
-                </>
-              )}
-              {lastSummary &&
-                Object.entries(lastSummary)
-                  .filter(([, info]) => info.count > 0)
-                  .map(([src, info]) => (
-                    <span key={src} className="badge badge--success mono" style={{ fontSize: 11 }}>
-                      {SOURCE_LABELS[src] || src}: {info.count}
-                    </span>
-                  ))}
-            </div>
-
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={handleSaveQueryAsTarget}
-            >
-              <BookmarkPlus size={13} /> Simpan Bidang & Negara ke Bot 24/7
-            </button>
-          </div>
-        )}
-
-        {/* Country Instant Filter Pills + Source/Score Filters */}
-        <div className="filter-bar" style={{ paddingTop: 4, borderTop: '1px solid var(--border-subtle)' }}>
-          <div className="country-strip">
-            <button
-              type="button"
-              className={`chip ${countryFilter === 'all' ? 'chip--active' : ''}`}
-              onClick={() => setCountryFilter('all')}
-            >
-              Semua Negara ({totalAcrossCountries})
-            </button>
-            {sortedCountries.map(([countryName, cnt]) => (
-              <button
-                key={countryName}
-                type="button"
-                className={`chip ${countryFilter === countryName ? 'chip--active' : ''}`}
-                onClick={() => setCountryFilter(countryName)}
-              >
-                {countryName} ({cnt})
+      {/* SHOPEE / TOKOPEDIA 2-COLUMN MARKETPLACE LAYOUT */}
+      <div className="marketplace-layout">
+        {/* LEFT STICKY FILTER SIDEBAR */}
+        <aside className="filter-sidebar" aria-label="Filter Lowongan">
+          <div className="filter-sidebar__head">
+            <span className="filter-sidebar__title">
+              <SlidersHorizontal size={14} color="var(--accent-primary)" />
+              Filter
+            </span>
+            {activeFilterCount > 0 && (
+              <button type="button" className="btn btn--ghost btn--sm" onClick={handleResetFilters}>
+                <RotateCcw size={12} /> Reset ({activeFilterCount})
               </button>
+            )}
+          </div>
+
+          {/* 1. Negara & Kota */}
+          <div className="filter-group">
+            <div className="filter-group__label">Lokasi & Negara</div>
+            <input
+              className="input"
+              style={{ height: 32, padding: '4px 10px', fontSize: 12 }}
+              placeholder="Cari kota (misal: Jakarta, Bandung)"
+              value={filterCity}
+              onChange={(e) => setFilterCity(e.target.value)}
+            />
+            {countryFacetEntries.length === 0 ? (
+              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Belum ada data negara</span>
+            ) : (
+              countryFacetEntries.slice(0, 10).map(([countryName, cnt]) => (
+                <label key={countryName} className="filter-check">
+                  <input
+                    type="checkbox"
+                    checked={filterCountries.includes(countryName)}
+                    onChange={() => toggleInArray(setFilterCountries, countryName)}
+                  />
+                  <span>{countryName}</span>
+                  <span className="filter-check__count">{cnt}</span>
+                </label>
+              ))
+            )}
+          </div>
+
+          {/* 2. Tingkat Pengalaman */}
+          <div className="filter-group">
+            <div className="filter-group__label">Tingkat Pengalaman</div>
+            {Object.entries(LEVEL_LABELS).map(([key, label]) => (
+              <label key={key} className="filter-check">
+                <input
+                  type="checkbox"
+                  checked={filterLevels.includes(key)}
+                  onChange={() => toggleInArray(setFilterLevels, key)}
+                />
+                <span>{label}</span>
+                <span className="filter-check__count">{facets.experienceLevels?.[key] || 0}</span>
+              </label>
             ))}
           </div>
 
-          <div className="filter-bar__group">
-            <select
-              id="jobs-source-select"
-              className="select"
-              style={{ width: 'auto', height: 32, padding: '0 10px', fontSize: 12 }}
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
-            >
-              <option value="all">Semua Portal</option>
-              <option value="corporate_portals">Portal Resmi (Aramco / SLB / Shell / Total)</option>
-              <option value="linkedin">LinkedIn Multi-Negara</option>
-              <option value="jobstreet">JobStreet / SEEK (ID/MY/SG/AU)</option>
-              <option value="kalibrr">Kalibrr Corporate</option>
-              <option value="smartrecruiters">SmartRecruiters Global ATS</option>
-              <option value="remoteok">RemoteOK</option>
-              <option value="remotive">Remotive</option>
-              <option value="serpapi">Google Jobs (SerpAPI)</option>
-              <option value="manual">Manual / CSV</option>
-            </select>
+          {/* 3. Tipe Kerja */}
+          <div className="filter-group">
+            <div className="filter-group__label">Tipe Kerja</div>
+            {Object.entries(WORK_TYPE_LABELS).map(([key, label]) => (
+              <label key={key} className="filter-check">
+                <input
+                  type="checkbox"
+                  checked={filterWorkTypes.includes(key)}
+                  onChange={() => toggleInArray(setFilterWorkTypes, key)}
+                />
+                <span>{label}</span>
+                <span className="filter-check__count">{facets.workTypes?.[key] || 0}</span>
+              </label>
+            ))}
+          </div>
 
-            <select
-              id="jobs-score-select"
-              className="select"
-              style={{ width: 'auto', height: 32, padding: '0 10px', fontSize: 12 }}
-              value={minScore}
-              onChange={(e) => setMinScore(Number(e.target.value))}
-            >
-              <option value={0}>Semua Skor</option>
-              <option value={50}>Match ≥ 50%</option>
-              <option value={65}>Match ≥ 65%</option>
-              <option value={80}>Match ≥ 80%</option>
-            </select>
-
+          {/* 4. Batas Gaji (Shopee Price Range Style!) */}
+          <div className="filter-group">
+            <div className="filter-group__label">Batas Gaji (Rp Juta / Bln)</div>
+            <div className="salary-range-row">
+              <input
+                className="input"
+                type="number"
+                min={0}
+                placeholder="Min"
+                value={salaryMinInput}
+                onChange={(e) => setSalaryMinInput(e.target.value)}
+              />
+              <span style={{ color: 'var(--ink-muted)' }}>–</span>
+              <input
+                className="input"
+                type="number"
+                min={0}
+                placeholder="Max"
+                value={salaryMaxInput}
+                onChange={(e) => setSalaryMaxInput(e.target.value)}
+              />
+            </div>
             <button
-              id="jobs-add-manual-btn"
               type="button"
               className="btn btn--secondary btn--sm"
-              onClick={() => setShowAddModal(true)}
+              style={{ width: '100%' }}
+              onClick={() => {
+                setAppliedMinSal(Number(salaryMinInput) || 0);
+                setAppliedMaxSal(Number(salaryMaxInput) || 0);
+              }}
             >
-              <Plus size={13} /> Import URL / CSV
+              Terapkan Batas Gaji
             </button>
+            <div className="chip-list">
+              {[5, 10, 15, 25].map((jt) => (
+                <button
+                  key={jt}
+                  type="button"
+                  className={`chip ${appliedMinSal === jt ? 'chip--active' : ''}`}
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={() => {
+                    const next = appliedMinSal === jt ? 0 : jt;
+                    setSalaryMinInput(next ? String(next) : '');
+                    setAppliedMinSal(next);
+                  }}
+                >
+                  ≥ {jt} jt
+                </button>
+              ))}
+            </div>
+            <label className="filter-check">
+              <input
+                type="checkbox"
+                checked={filterHasSalary}
+                onChange={(e) => setFilterHasSalary(e.target.checked)}
+              />
+              <span>Hanya yang tampilkan gaji</span>
+              <span className="filter-check__count">{facets.withSalary || 0}</span>
+            </label>
           </div>
-        </div>
-      </section>
 
-      {/* Results List */}
-      {displayJobs.length === 0 ? (
-        <div className="surface-card empty-state">
-          <Globe2 size={28} color="var(--accent-primary)" />
-          <h3>
-            {searchQuery.trim()
-              ? `Klik "Scan Global & Portal Resmi" untuk mencari "${searchQuery.trim()}"`
-              : 'Siap Memindai Lowongan Global & Nasional'}
-          </h3>
-          <p>
-            Pilih negara di peta (misal Arab Saudi, UAE, Qatar, Indonesia, Malaysia, Australia) lalu klik tombol <strong>Scan Global & Portal Resmi</strong> untuk menarik lowongan dari LinkedIn Multi-Negara, JobStreet, Kalibrr, SmartRecruiters, dan Portal Resmi (SLB, Aramco, Shell, Halliburton, Baker Hughes, TotalEnergies).
-          </p>
-          <button type="button" className="btn btn--primary" onClick={handleLiveSearch} disabled={searching}>
-            <RefreshCw size={14} className={searching ? 'spin' : ''} /> Scan Sekarang
-          </button>
-        </div>
-      ) : (
-        <div className="job-list">
-          {displayJobs.map((job, idx) => {
-            const scoreCls =
-              job.match_score >= 75 ? 'score-pill--high' : job.match_score >= 55 ? 'score-pill--mid' : 'score-pill--low';
-            const conf = CONFIDENCE_LABELS[job.hr_email_confidence || 'none'] || CONFIDENCE_LABELS.none;
-            const isTailoring = busyJobId === job.id && busyAction === 'tailor';
-            const isFindingHr = busyJobId === job.id && busyAction === 'hr';
+          {/* 5. Portal / Sumber */}
+          <div className="filter-group">
+            <div className="filter-group__label">Sumber Portal</div>
+            {sourceFacetEntries.map(([src, cnt]) => (
+              <label key={src} className="filter-check">
+                <input
+                  type="checkbox"
+                  checked={filterSources.includes(src)}
+                  onChange={() => toggleInArray(setFilterSources, src)}
+                />
+                <span>{SOURCE_LABELS[src] || src}</span>
+                <span className="filter-check__count">{cnt}</span>
+              </label>
+            ))}
+          </div>
 
-            return (
-              <article
-                key={job.id}
-                className="job-row cascade-item"
-                style={{ '--stagger': Math.min(idx, 12) }}
+          {/* 6. Kontak HR & Skor Kecocokan */}
+          <div className="filter-group">
+            <div className="filter-group__label">Kontak HR & Skor</div>
+            <label className="filter-check">
+              <input
+                type="checkbox"
+                checked={filterHasHrEmail}
+                onChange={(e) => setFilterHasHrEmail(e.target.checked)}
+              />
+              <span>Sudah ada Email HR</span>
+              <span className="filter-check__count">{facets.withHrEmail || 0}</span>
+            </label>
+
+            <div className="chip-list" style={{ marginTop: 4 }}>
+              {[
+                [0, 'Semua'],
+                [60, '≥ 60%'],
+                [75, '≥ 75%'],
+                [85, '≥ 85%'],
+              ].map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={`chip ${filterMinScore === val ? 'chip--active' : ''}`}
+                  style={{ padding: '3px 9px', fontSize: 11.5 }}
+                  onClick={() => setFilterMinScore(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </aside>
+
+        {/* RIGHT COLUMN: SORT BAR + ACTIVE FILTERS + JOB CARDS */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+          {/* Shopee / Tokopedia Sort Bar */}
+          <div className="sort-bar">
+            <div className="sort-bar__left">
+              <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                Menampilkan <strong style={{ color: 'var(--ink-primary)' }}>{displayJobs.length}</strong>
+                {totalUnfiltered !== displayJobs.length ? ` dari ${totalUnfiltered}` : ''} lowongan
+              </span>
+
+              <div className="segmented" style={{ marginLeft: 4 }}>
+                {[
+                  ['match', 'Paling Cocok'],
+                  ['newest', 'Terbaru'],
+                  ['salary', 'Gaji Tertinggi'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`segmented__btn ${sortBy === key ? 'segmented__btn--active' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => setSortBy(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+              <button
+                id="jobs-add-manual-btn"
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => setShowAddModal(true)}
               >
-                <div style={{ minWidth: 0 }}>
-                  <div className="job-row__title-line">
-                    <span className={`score-pill ${scoreCls}`}>{job.match_score}%</span>
-                    <span className="job-row__title">{job.title}</span>
-                    {job.country && (
-                      <span className="badge badge--info" style={{ fontSize: 10.5 }}>
-                        {job.country}
-                      </span>
-                    )}
-                    <span className="badge badge--neutral" style={{ fontSize: 10.5 }}>
-                      {SOURCE_LABELS[job.source] || job.source}
-                    </span>
-                    {job.application_status === 'sent' && (
-                      <span className="badge badge--success">
-                        <CheckCircle2 size={11} /> Terkirim
-                      </span>
-                    )}
-                    {job.application_status === 'ready_to_send' && (
-                      <span className="badge badge--accent">Siap Kirim</span>
-                    )}
-                  </div>
+                <Plus size={13} /> Import URL / CSV
+              </button>
+              {totalUnfiltered > 0 && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={handleClearOldJobs}
+                  title="Bersihkan lowongan yang belum dilamar"
+                >
+                  <Trash2 size={13} /> Bersihkan
+                </button>
+              )}
+            </div>
+          </div>
 
-                  <div className="job-row__meta">
-                    <span>
-                      <Building2 size={13} /> <strong>{job.company}</strong>
-                    </span>
-                    <span>
-                      <MapPin size={13} /> {job.location || job.country || 'Global'}
-                    </span>
-                    {job.salary && <span style={{ color: 'var(--status-success)' }}>{job.salary}</span>}
-                    {job.posted_at && <span className="mono" style={{ fontSize: 11 }}>{job.posted_at}</span>}
-                    {job.hr_email && (
-                      <span className={`badge ${conf.cls}`}>
-                        <Mail size={11} /> {job.hr_email} ({conf.label})
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="job-row__actions">
+          {/* Active Filter Chips Bar */}
+          {activeFilterCount > 0 && (
+            <div className="active-filters-bar">
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Filter aktif:</span>
+              {filterCountries.map((c) => (
+                <span key={c} className="chip chip--active" style={{ padding: '2px 9px', fontSize: 11.5 }}>
+                  Negara: {c}
+                  <button type="button" className="chip__remove" onClick={() => toggleInArray(setFilterCountries, c)}>
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+              {filterCity.trim() && (
+                <span className="chip chip--active" style={{ padding: '2px 9px', fontSize: 11.5 }}>
+                  Kota: {filterCity}
+                  <button type="button" className="chip__remove" onClick={() => setFilterCity('')}>
+                    <X size={12} />
+                  </button>
+                </span>
+              )}
+              {filterLevels.map((l) => (
+                <span key={l} className="chip chip--active" style={{ padding: '2px 9px', fontSize: 11.5 }}>
+                  {LEVEL_LABELS[l] || l}
+                  <button type="button" className="chip__remove" onClick={() => toggleInArray(setFilterLevels, l)}>
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+              {filterWorkTypes.map((w) => (
+                <span key={w} className="chip chip--active" style={{ padding: '2px 9px', fontSize: 11.5 }}>
+                  {WORK_TYPE_LABELS[w] || w}
+                  <button type="button" className="chip__remove" onClick={() => toggleInArray(setFilterWorkTypes, w)}>
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+              {(appliedMinSal > 0 || appliedMaxSal > 0) && (
+                <span className="chip chip--active" style={{ padding: '2px 9px', fontSize: 11.5 }}>
+                  Gaji: {appliedMinSal || 0}–{appliedMaxSal || '∞'} jt
                   <button
                     type="button"
-                    className="btn btn--secondary btn--sm"
-                    disabled={busyJobId === job.id}
-                    onClick={() => handleFindHr(job)}
-                    title="Cari email HR resmi & domain perusahaan"
+                    className="chip__remove"
+                    onClick={() => {
+                      setSalaryMinInput('');
+                      setSalaryMaxInput('');
+                      setAppliedMinSal(0);
+                      setAppliedMaxSal(0);
+                    }}
                   >
-                    <Mail size={13} className={isFindingHr ? 'spin' : ''} />
-                    {isFindingHr ? 'Scanning...' : job.hr_email ? 'Refresh HR' : 'Cari Email HR'}
+                    <X size={12} />
                   </button>
+                </span>
+              )}
+              {filterHasSalary && (
+                <span className="chip chip--active" style={{ padding: '2px 9px', fontSize: 11.5 }}>
+                  Ada Gaji
+                  <button type="button" className="chip__remove" onClick={() => setFilterHasSalary(false)}>
+                    <X size={12} />
+                  </button>
+                </span>
+              )}
+              {filterHasHrEmail && (
+                <span className="chip chip--active" style={{ padding: '2px 9px', fontSize: 11.5 }}>
+                  Ada Email HR
+                  <button type="button" className="chip__remove" onClick={() => setFilterHasHrEmail(false)}>
+                    <X size={12} />
+                  </button>
+                </span>
+              )}
+              {filterMinScore > 0 && (
+                <span className="chip chip--active" style={{ padding: '2px 9px', fontSize: 11.5 }}>
+                  Match ≥ {filterMinScore}%
+                  <button type="button" className="chip__remove" onClick={() => setFilterMinScore(0)}>
+                    <X size={12} />
+                  </button>
+                </span>
+              )}
+            </div>
+          )}
 
-                  {job.linkedin_hr_url && (
-                    <a
-                      href={job.linkedin_hr_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn--subtle btn--sm"
-                      title={`Cari HR / Talent Acquisition ${job.company} di LinkedIn`}
-                    >
-                      <Users size={13} /> HR LinkedIn
-                    </a>
-                  )}
+          {/* Job Cards */}
+          {displayJobs.length === 0 ? (
+            <div className="surface-card empty-state">
+              <Briefcase size={26} color="var(--accent-primary)" />
+              <h3>Tidak ada lowongan yang cocok dengan batas filter saat ini</h3>
+              <p>
+                {activeFilterCount > 0
+                  ? 'Coba longgarkan sebagian checkbox di panel Filter sebelah kiri, atau klik Cari Lowongan di atas untuk scan baru.'
+                  : 'Isi posisi & kriteria di atas, pilih lokasi (misal Indonesia atau Arab Saudi), lalu klik Cari Lowongan.'}
+              </p>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                {activeFilterCount > 0 && (
+                  <button type="button" className="btn btn--secondary" onClick={handleResetFilters}>
+                    Reset Filter
+                  </button>
+                )}
+                <button type="button" className="btn btn--primary" onClick={handleLiveSearch} disabled={searching}>
+                  <RefreshCw size={14} className={searching ? 'spin' : ''} /> Cari Lowongan Sekarang
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="job-list">
+              {displayJobs.map((job, idx) => {
+                const scoreCls =
+                  job.match_score >= 75 ? 'score-pill--high' : job.match_score >= 55 ? 'score-pill--mid' : 'score-pill--low';
+                const conf = CONFIDENCE_LABELS[job.hr_email_confidence || 'none'] || CONFIDENCE_LABELS.none;
+                const isTailoring = busyJobId === job.id && busyAction === 'tailor';
+                const isFindingHr = busyJobId === job.id && busyAction === 'hr';
 
-                  {job.application_id ? (
-                    <button
-                      type="button"
-                      className="btn btn--primary btn--sm"
-                      onClick={() => onOpenApplication(job.application_id)}
-                    >
-                      Buka & Kirim
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn--primary btn--sm"
-                      disabled={busyJobId === job.id}
-                      onClick={() => handleTailor(job)}
-                    >
-                      <Sparkles size={13} className={isTailoring ? 'spin' : ''} />
-                      {isTailoring ? 'Menyiapkan...' : 'Siapkan Lamaran'}
-                    </button>
-                  )}
-
-                  {job.url && (
-                    <a
-                      href={job.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn--ghost btn--sm"
-                      title="Buka portal lowongan asli"
-                    >
-                      <ExternalLink size={14} />
-                    </a>
-                  )}
-
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--sm"
-                    onClick={() => handleDeleteJob(job.id)}
-                    title="Hapus"
+                return (
+                  <article
+                    key={job.id}
+                    className="job-row cascade-item"
+                    style={{ '--stagger': Math.min(idx, 10) }}
                   >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </article>
-            );
-          })}
+                    <div style={{ minWidth: 0 }}>
+                      <div className="job-row__title-line">
+                        <span className={`score-pill ${scoreCls}`}>{job.match_score}%</span>
+                        <span className="job-row__title">{job.title}</span>
+                        <span className="badge badge--info" style={{ fontSize: 10.5 }}>
+                          {job.country}
+                        </span>
+                        <span className="badge badge--neutral" style={{ fontSize: 10.5 }}>
+                          {LEVEL_LABELS[job.experience_level] || job.experience_level}
+                        </span>
+                        <span className="badge badge--neutral" style={{ fontSize: 10.5 }}>
+                          {SOURCE_LABELS[job.source] || job.source}
+                        </span>
+                        {job.application_status === 'sent' && (
+                          <span className="badge badge--success">
+                            <CheckCircle2 size={11} /> Terkirim
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="job-row__meta">
+                        <span>
+                          <Building2 size={13} /> <strong>{job.company}</strong>
+                        </span>
+                        <span>
+                          <MapPin size={13} /> {job.location || job.country}
+                        </span>
+                        {job.salary && (
+                          <span style={{ color: 'var(--status-success)', fontWeight: 600 }}>
+                            {job.salary}
+                          </span>
+                        )}
+                        {job.posted_at && <span className="mono" style={{ fontSize: 11 }}>{job.posted_at}</span>}
+                        {job.hr_email && (
+                          <span className={`badge ${conf.cls}`}>
+                            <Mail size={11} /> {job.hr_email}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="job-row__actions">
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm"
+                        disabled={busyJobId === job.id}
+                        onClick={() => handleFindHr(job)}
+                      >
+                        <Mail size={13} className={isFindingHr ? 'spin' : ''} />
+                        {isFindingHr ? '...' : job.hr_email ? 'Refresh HR' : 'Email HR'}
+                      </button>
+
+                      {job.linkedin_hr_url && (
+                        <a
+                          href={job.linkedin_hr_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn--subtle btn--sm"
+                        >
+                          <Users size={13} /> HR LinkedIn
+                        </a>
+                      )}
+
+                      {job.application_id ? (
+                        <button
+                          type="button"
+                          className="btn btn--primary btn--sm"
+                          onClick={() => onOpenApplication(job.application_id)}
+                        >
+                          Buka & Kirim
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn--primary btn--sm"
+                          disabled={busyJobId === job.id}
+                          onClick={() => handleTailor(job)}
+                        >
+                          <Sparkles size={13} className={isTailoring ? 'spin' : ''} />
+                          {isTailoring ? 'Menyiapkan...' : 'Siapkan Lamaran'}
+                        </button>
+                      )}
+
+                      {job.url && (
+                        <a href={job.url} target="_blank" rel="noreferrer" className="btn btn--ghost btn--sm" title="Buka portal asli">
+                          <ExternalLink size={14} />
+                        </a>
+                      )}
+
+                      <button type="button" className="btn btn--ghost btn--sm" onClick={() => handleDeleteJob(job.id)} title="Hapus">
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
+      </div>
 
       {/* Import Modal */}
       {showAddModal && (
@@ -614,7 +1147,7 @@ export default function JobsView({
                     <input
                       className="input"
                       required
-                      placeholder="contoh: Saudi Aramco / SLB / Pertamina"
+                      placeholder="contoh: PT Pertamina / SLB"
                       value={manualJob.company}
                       onChange={(e) => setManualJob({ ...manualJob, company: e.target.value })}
                     />
@@ -623,7 +1156,6 @@ export default function JobsView({
                     <label className="field__label">Lokasi / Negara</label>
                     <input
                       className="input"
-                      placeholder="Dhahran, Saudi Arabia / Jakarta"
                       value={manualJob.location}
                       onChange={(e) => setManualJob({ ...manualJob, location: e.target.value })}
                     />
@@ -665,7 +1197,7 @@ export default function JobsView({
                   <textarea
                     className="textarea input--mono"
                     rows={6}
-                    placeholder={`title,company,location,hr_email,url,description\nGeophysicist,ARGAS,Dhahran Saudi Arabia,careers@argas.com,,Seismic Acquisition`}
+                    placeholder={`title,company,location,hr_email,url,description\nGeophysicist,PT Energi Nusantara,Jakarta Indonesia,hr@energi.co.id,,Seismic Processing`}
                     value={csvText}
                     onChange={(e) => setCsvText(e.target.value)}
                   />

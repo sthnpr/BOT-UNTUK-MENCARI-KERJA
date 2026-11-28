@@ -1,47 +1,73 @@
 import express from 'express';
-import { db, getProfile, getAutomationConfig, formatJobRow, logActivity } from '../db/database.js';
+import { db, getProfile, updateProfile, getAutomationConfig, formatJobRow, logActivity } from '../db/database.js';
 import { fetchAllEnabledJobSources, parseJobFromUrl, getDemoIndonesiaJobs, detectCountryTag } from '../services/jobSources.js';
 import { discoverHrEmailsForJob, buildLinkedInHrSearchUrl } from '../services/hrEmailFinder.js';
 import { upsertDiscoveredJobs } from '../services/scheduler.js';
-import { computeJobMatch, extractEmailsFromText, guessCompanyDomain } from '../utils/text.js';
+import {
+  computeJobMatch,
+  detectExperienceLevel,
+  parseMonthlySalaryIdr,
+  extractEmailsFromText,
+  guessCompanyDomain,
+} from '../utils/text.js';
 import { matchesSmartQuery, expandSearchTerms } from '../utils/queryExpander.js';
 
 const router = express.Router();
 
+function normalizeWorkType(workType = '', title = '', location = '') {
+  const hay = `${workType} ${title} ${location}`.toLowerCase();
+  if (/intern|magang|werkstudent|trainee/.test(hay)) return 'intern';
+  if (/remote|wfh|work from home|anywhere/.test(hay)) return 'remote';
+  if (/hybrid/.test(hay)) return 'hybrid';
+  if (/contract|freelance|part[\s-]time/.test(hay)) return 'contract';
+  return 'full-time';
+}
+
+function parseCsvList(str = '') {
+  return String(str || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 router.get('/', (req, res) => {
-  const { q = '', source = '', country = '', status = '', minScore = 0, limit = 250 } = req.query;
-  const clauses = [];
-  const params = [];
+  const {
+    q = '',
+    countries = '',
+    city = '',
+    sources = '',
+    experienceLevels = '',
+    workTypes = '',
+    minSalaryJt = 0,
+    maxSalaryJt = 0,
+    hasSalary = '',
+    hasHrEmail = '',
+    status = '',
+    minScore = 0,
+    sort = 'match',
+    limit = 300,
+  } = req.query;
 
-  if (source && source !== 'all') {
-    clauses.push(`j.source = ?`);
-    params.push(source);
-  }
-  if (status && status !== 'all') {
-    clauses.push(`j.status = ?`);
-    params.push(status);
-  }
-  if (Number(minScore) > 0) {
-    clauses.push(`j.match_score >= ?`);
-    params.push(Number(minScore));
-  }
-
-  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = db.prepare(`
     SELECT j.*, a.id AS application_id, a.status AS application_status, a.ats_score_after
     FROM jobs j
     LEFT JOIN applications a ON a.job_id = j.id
-    ${where}
-    ORDER BY j.discovered_at DESC, j.match_score DESC
+    ORDER BY j.match_score DESC, j.discovered_at DESC
     LIMIT ?
-  `).all(...params, Math.min(400, Number(limit) || 250));
+  `).all(Math.min(500, Number(limit) || 300));
 
-  let formatted = rows.map((r) => {
+  let allFormatted = rows.map((r) => {
     const j = formatJobRow(r);
-    const resolvedCountry = j.country || detectCountryTag(j.location);
+    const resolvedCountry = detectCountryTag(`${j.location || ''} ${j.country || ''}`);
+    const expLevel = j.experience_level || detectExperienceLevel(j.title, j.description);
+    const salaryMonthly = j.salary_monthly_idr || parseMonthlySalaryIdr(j.salary);
+    const normWork = normalizeWorkType(j.work_type, j.title, j.location);
     return {
       ...j,
       country: resolvedCountry,
+      experience_level: expLevel,
+      salary_monthly_idr: salaryMonthly,
+      normalized_work_type: normWork,
       linkedin_hr_url: j.linkedin_hr_url || buildLinkedInHrSearchUrl(j.company, j.location),
       application_id: r.application_id || null,
       application_status: r.application_status || null,
@@ -49,38 +75,109 @@ router.get('/', (req, res) => {
     };
   });
 
+  // 1. Query text match first (bilingual ID <-> EN)
   const trimmedQuery = String(q || '').trim();
   const expandedTerms = trimmedQuery ? expandSearchTerms(trimmedQuery) : [];
   if (trimmedQuery) {
-    formatted = formatted.filter((j) => matchesSmartQuery(j, trimmedQuery));
+    allFormatted = allFormatted.filter((j) => matchesSmartQuery(j, trimmedQuery));
   }
 
-  // Count per country BEFORE applying country pill filter so pills always show counts
-  const countryCounts = {};
-  for (const j of formatted) {
-    const c = j.country || 'Global';
-    countryCounts[c] = (countryCounts[c] || 0) + 1;
+  // Compute live Shopee/Tokopedia-style facets BEFORE sidebar checkbox filters
+  const facets = {
+    countries: {},
+    experienceLevels: {},
+    workTypes: {},
+    sources: {},
+    withSalary: 0,
+    withHrEmail: 0,
+  };
+
+  for (const j of allFormatted) {
+    facets.countries[j.country] = (facets.countries[j.country] || 0) + 1;
+    facets.experienceLevels[j.experience_level] = (facets.experienceLevels[j.experience_level] || 0) + 1;
+    facets.workTypes[j.normalized_work_type] = (facets.workTypes[j.normalized_work_type] || 0) + 1;
+    facets.sources[j.source] = (facets.sources[j.source] || 0) + 1;
+    if (j.salary_monthly_idr > 0 || (j.salary || '').trim()) facets.withSalary++;
+    if ((j.hr_email || '').trim()) facets.withHrEmail++;
   }
 
-  if (country && country !== 'all') {
-    formatted = formatted.filter(
-      (j) =>
-        (j.country || '').toLowerCase() === String(country).toLowerCase() ||
-        (j.location || '').toLowerCase().includes(String(country).toLowerCase())
-    );
+  // 2. Apply Shopee/Tokopedia sidebar filters strictly
+  let filtered = allFormatted;
+
+  const countryList = parseCsvList(countries).map((c) => c.toLowerCase());
+  if (countryList.length > 0) {
+    filtered = filtered.filter((j) => countryList.includes((j.country || '').toLowerCase()));
+  }
+
+  const cityFilter = String(city || '').trim().toLowerCase();
+  if (cityFilter) {
+    const cityTokens = cityFilter.split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
+    filtered = filtered.filter((j) => {
+      const loc = `${j.location || ''} ${j.country || ''}`.toLowerCase();
+      return cityTokens.some((ct) => loc.includes(ct));
+    });
+  }
+
+  const sourceList = parseCsvList(sources).map((s) => s.toLowerCase());
+  if (sourceList.length > 0) {
+    filtered = filtered.filter((j) => sourceList.includes((j.source || '').toLowerCase()));
+  }
+
+  const levelList = parseCsvList(experienceLevels).map((s) => s.toLowerCase());
+  if (levelList.length > 0) {
+    filtered = filtered.filter((j) => levelList.includes((j.experience_level || '').toLowerCase()));
+  }
+
+  const workList = parseCsvList(workTypes).map((s) => s.toLowerCase());
+  if (workList.length > 0) {
+    filtered = filtered.filter((j) => workList.includes(j.normalized_work_type));
+  }
+
+  if (String(hasSalary) === '1' || String(hasSalary) === 'true') {
+    filtered = filtered.filter((j) => j.salary_monthly_idr > 0 || Boolean((j.salary || '').trim()));
+  }
+
+  const minSal = Number(minSalaryJt) || 0;
+  if (minSal > 0) {
+    filtered = filtered.filter((j) => j.salary_monthly_idr >= minSal * 1_000_000);
+  }
+
+  const maxSal = Number(maxSalaryJt) || 0;
+  if (maxSal > 0) {
+    filtered = filtered.filter((j) => j.salary_monthly_idr > 0 && j.salary_monthly_idr <= maxSal * 1_000_000);
+  }
+
+  if (String(hasHrEmail) === '1' || String(hasHrEmail) === 'true') {
+    filtered = filtered.filter((j) => Boolean((j.hr_email || '').trim()));
+  }
+
+  if (status && status !== 'all') {
+    filtered = filtered.filter((j) => j.status === status);
+  }
+
+  if (Number(minScore) > 0) {
+    filtered = filtered.filter((j) => j.match_score >= Number(minScore));
+  }
+
+  // 3. Sorting (Shopee / Tokopedia sort bar)
+  if (sort === 'newest') {
+    filtered.sort((a, b) => String(b.posted_at || b.discovered_at || '').localeCompare(String(a.posted_at || a.discovered_at || '')));
+  } else if (sort === 'salary') {
+    filtered.sort((a, b) => (b.salary_monthly_idr || 0) - (a.salary_monthly_idr || 0) || b.match_score - a.match_score);
+  } else {
+    filtered.sort((a, b) => b.match_score - a.match_score || String(b.discovered_at || '').localeCompare(String(a.discovered_at || '')));
   }
 
   res.json({
-    jobs: formatted,
-    total: formatted.length,
+    jobs: filtered,
+    total: filtered.length,
+    totalUnfiltered: allFormatted.length,
     expandedTerms,
-    countryCounts,
+    facets,
+    countryCounts: facets.countries,
   });
 });
 
-/**
- * Automatically enrich top newly discovered jobs lacking HR email in parallel (fast 3.5s budget)
- */
 async function autoEnrichTopMissingHrEmails(limitCount = 8) {
   const missing = db.prepare(`
     SELECT * FROM jobs
@@ -126,11 +223,18 @@ async function autoEnrichTopMissingHrEmails(limitCount = 8) {
 
 router.post('/search', async (req, res) => {
   try {
-    const profile = getProfile();
+    let profile = getProfile();
     const cfg = getAutomationConfig();
 
     const queryText = String(req.body?.query || '').trim();
     const locationText = String(req.body?.location || '').trim();
+    const criteriaPatch = req.body?.criteria && typeof req.body.criteria === 'object' ? req.body.criteria : null;
+    const clearOldUnapplied = Boolean(req.body?.replaceResults);
+
+    // Save criteria form fields if user searched via Sistem A (Kriteria Tanpa CV)
+    if (criteriaPatch) {
+      profile = updateProfile({ search_criteria: criteriaPatch });
+    }
 
     const roles = queryText
       ? queryText.split(/[,;]+/).map((s) => s.trim()).filter(Boolean)
@@ -148,6 +252,14 @@ router.post('/search', async (req, res) => {
       ? req.body.sources
       : cfg.sources;
 
+    if (clearOldUnapplied) {
+      // Clear previous unapplied discoveries so results strictly reflect the new search!
+      db.prepare(`
+        DELETE FROM jobs
+        WHERE id NOT IN (SELECT job_id FROM applications)
+      `).run();
+    }
+
     const effectiveProfile = {
       ...profile,
       target_roles: queryText ? [...new Set([...roles, ...(profile.target_roles || [])])] : profile.target_roles,
@@ -156,30 +268,43 @@ router.post('/search', async (req, res) => {
 
     logActivity(
       'search',
-      `Global Radar aktif: mencari "${roles.join(', ')}" di [${locations.join(', ')}]...`,
+      `Mencari "${roles.join(', ')}" khusus wilayah [${locations.join(', ')}] (mode: ${effectiveProfile.search_criteria?.mode === 'criteria' ? 'Form Kriteria' : 'Master CV'})...`,
       'info'
     );
 
-    const { jobs, sourceSummary, expandedTerms } = await fetchAllEnabledJobSources({
+    const { jobs, sourceSummary, expandedTerms, requestedCountries } = await fetchAllEnabledJobSources({
       roles,
       locations,
       enabledSources,
     });
     const { added, updated } = upsertDiscoveredJobs(jobs, effectiveProfile);
 
-    // Immediately auto-resolve company domains & HR emails for top newly discovered jobs!
     const hrFound = await autoEnrichTopMissingHrEmails(8);
 
     logActivity(
       'search',
-      `Radar selesai: ${jobs.length} lowongan ditemukan (${added} baru, ${hrFound} email HR baru otomatis terdeteksi).`,
+      `Selesai: ${jobs.length} lowongan valid di [${requestedCountries.join(', ') || locations.join(', ')}] (${added} baru, ${hrFound} email HR terdeteksi).`,
       'success',
       { sourceSummary, expandedTerms, locations }
     );
-    res.json({ ok: true, fetched: jobs.length, added, updated, hrFound, sourceSummary, expandedTerms });
+    res.json({
+      ok: true,
+      fetched: jobs.length,
+      added,
+      updated,
+      hrFound,
+      sourceSummary,
+      expandedTerms,
+      requestedCountries,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+router.delete('/clear-unapplied', (_req, res) => {
+  const info = db.prepare(`DELETE FROM jobs WHERE id NOT IN (SELECT job_id FROM applications)`).run();
+  res.json({ ok: true, deleted: info.changes || 0 });
 });
 
 router.post('/seed-demo', (_req, res) => {
@@ -253,9 +378,10 @@ router.post('/manual', async (req, res) => {
     const info = db.prepare(`
       INSERT INTO jobs (
         external_id, source, title, company, company_domain, location, country, work_type,
-        salary, url, linkedin_hr_url, description, tags_json, posted_at, match_score, match_reasons_json,
+        salary, experience_level, salary_monthly_idr,
+        url, linkedin_hr_url, description, tags_json, posted_at, match_score, match_reasons_json,
         hr_email, hr_email_confidence, hr_candidates_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       jobObj.external_id,
       jobObj.source,
@@ -266,6 +392,8 @@ router.post('/manual', async (req, res) => {
       jobObj.country,
       jobObj.work_type,
       jobObj.salary,
+      match.experience_level || 'mid',
+      match.salary_monthly_idr || 0,
       jobObj.url,
       jobObj.linkedin_hr_url,
       jobObj.description,

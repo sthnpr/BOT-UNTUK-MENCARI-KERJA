@@ -868,7 +868,217 @@
   margin-bottom: 16px;
 }
 
+/* Dual-Mode Search System Cards */
+.dual-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dual-mode-tab {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: all var(--duration-fast) var(--ease-spring);
+}
+
+.dual-mode-tab:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.dual-mode-tab--active {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  color: var(--ink-primary);
+  box-shadow: 0 0 18px rgba(0, 212, 178, 0.13);
+}
+
+.dual-mode-tab__icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-subtle);
+  color: var(--accent-primary-ink);
+  flex-shrink: 0;
+}
+
+.dual-mode-tab--active .dual-mode-tab__icon {
+  background: var(--accent-primary);
+  color: var(--accent-on-primary);
+}
+
+.criteria-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.criteria-grid--span2 {
+  grid-column: span 2;
+}
+
+/* Shopee / Tokopedia 2-Column Marketplace Layout */
+.marketplace-layout {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.filter-sidebar {
+  position: sticky;
+  top: 76px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  background: var(--bg-surface);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--specular-top), var(--shadow-xs);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.filter-sidebar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.filter-sidebar__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-primary);
+}
+
+.filter-group {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.filter-group:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.filter-group__label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.filter-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  padding: 3px 4px;
+  border-radius: 6px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.filter-check:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.filter-check input[type='checkbox'],
+.filter-check input[type='radio'] {
+  accent-color: var(--accent-primary);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.filter-check__count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.salary-range-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+
+.salary-range-row .input {
+  height: 32px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+
+/* Sort Bar (Top of Right Column — Shopee/Tokopedia style) */
+.sort-bar {
+  background: var(--bg-surface);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--specular-top);
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sort-bar__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.active-filters-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 /* Responsive */
+@media (max-width: 1140px) {
+  .criteria-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .marketplace-layout {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 1080px) {
   .stats-strip,
   .stepper-track {
@@ -877,8 +1087,13 @@
   .two-col,
   .two-col--equal,
   .studio-layout,
-  .geo-map-grid {
+  .geo-map-grid,
+  .marketplace-layout {
     grid-template-columns: 1fr;
+  }
+  .filter-sidebar {
+    position: static;
+    max-height: none;
   }
   .search-hero__form {
     grid-template-columns: 1fr;
@@ -917,8 +1132,13 @@
   }
   .form-grid,
   .mode-grid,
-  .stepper-track {
+  .stepper-track,
+  .dual-mode-bar,
+  .criteria-grid {
     grid-template-columns: 1fr;
+  }
+  .criteria-grid--span2 {
+    grid-column: span 1;
   }
   .job-row {
     grid-template-columns: 1fr;
