@@ -12,7 +12,13 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo [2/2] Menyalakan Server Production di Port 3001...
+echo [2/3] Mematikan server lama di Port 3001 (jika masih berjalan)...
+for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":3001 " ^| findstr "LISTENING"') do (
+  taskkill /F /PID %%a >nul 2>nul
+)
+timeout /t 1 /nobreak >nul
+echo.
+echo [3/3] Menyalakan Server Production di Port 3001...
 echo       Buka di PC ini : http://localhost:3001
 echo       Buka dari HP   : Lihat alamat Wi-Fi/HP yang muncul di bawah!
 echo.

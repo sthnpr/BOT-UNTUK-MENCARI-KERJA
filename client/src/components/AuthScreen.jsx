@@ -10,6 +10,13 @@ export default function AuthScreen({ onAuthenticated }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const formatAuthError = (err) => {
+    if (err?.status === 404) {
+      return 'Server backend lama masih jalan di port 3001! Tutup terminal server lama (atau jalankan ulang deploy-public-online.bat versi terbaru) lalu refresh halaman ini.';
+    }
+    return err?.message || 'Gagal masuk. Coba lagi.';
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -21,7 +28,7 @@ export default function AuthScreen({ onAuthenticated }) {
           : await api.register({ display_name: displayName, email, password });
       onAuthenticated(res.user);
     } catch (err) {
-      setError(err.message);
+      setError(formatAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -34,7 +41,7 @@ export default function AuthScreen({ onAuthenticated }) {
       const res = await api.enterGuest(displayName);
       onAuthenticated(res.user);
     } catch (err) {
-      setError(err.message);
+      setError(formatAuthError(err));
     } finally {
       setBusy(false);
     }
