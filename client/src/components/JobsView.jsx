@@ -21,9 +21,18 @@ import {
   ChevronDown,
   ChevronUp,
   Briefcase,
+  FileText,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import LocationPicker from './LocationPicker.jsx';
+
+function getHostLabel(url = '') {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return 'Situs Asli';
+  }
+}
 
 const LEVEL_LABELS = {
   fresh_grad: 'Fresh Grad / Magang / 0–1 thn',
@@ -132,7 +141,9 @@ export default function JobsView({
   });
   const [searching, setSearching] = useState(false);
 
-  // Per-card actions & manual import modal
+  // Per-card actions, detail modal & manual import modal
+  const [selectedJob, setSelectedJob] = useState(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
   const [busyJobId, setBusyJobId] = useState(null);
   const [busyAction, setBusyAction] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -150,6 +161,24 @@ export default function JobsView({
     hr_email: '',
     description: '',
   });
+
+  const handleOpenDetail = async (job) => {
+    setSelectedJob(job);
+    setLoadingDetail(true);
+    try {
+      const res = await api.getJobDetail(job.id);
+      if (res?.job) {
+        setSelectedJob(res.job);
+        if (res.liveFetched) {
+          setDisplayJobs((prev) => prev.map((j) => (j.id === res.job.id ? { ...j, ...res.job } : j)));
+        }
+      }
+    } catch {
+      // keep initial job data visible
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
 
   const toggleInArray = (setter, val) => {
     setter((prev) => (prev.includes(val) ? prev.filter((x) => x !== val) : [...prev, val]));
@@ -998,7 +1027,25 @@ export default function JobsView({
                     <div style={{ minWidth: 0 }}>
                       <div className="job-row__title-line">
                         <span className={`score-pill ${scoreCls}`}>{job.match_score}%</span>
-                        <span className="job-row__title">{job.title}</span>
+                        <button
+                          type="button"
+                          className="job-row__title"
+                          onClick={() => handleOpenDetail(job)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                            color: 'var(--ink-primary)',
+                            textDecoration: 'underline',
+                            textDecorationColor: 'var(--border-strong)',
+                            textUnderlineOffset: '3px',
+                          }}
+                          title="Klik untuk lihat deskripsi & persyaratan lengkap"
+                        >
+                          {job.title}
+                        </button>
                         <span className="badge badge--info" style={{ fontSize: 10.5 }}>
                           {job.country}
                         </span>
@@ -1050,6 +1097,26 @@ export default function JobsView({
                       <button
                         type="button"
                         className="btn btn--secondary btn--sm"
+                        onClick={() => handleOpenDetail(job)}
+                      >
+                        <FileText size={13} /> Detail & Syarat
+                      </button>
+
+                      {job.url && (
+                        <a
+                          href={job.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="btn btn--subtle btn--sm"
+                          title={`Buka lowongan asli di ${getHostLabel(job.url)}`}
+                        >
+                          <ExternalLink size={13} /> Web Asli
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm"
                         disabled={busyJobId === job.id}
                         onClick={() => handleFindHr(job)}
                       >
@@ -1088,12 +1155,6 @@ export default function JobsView({
                         </button>
                       )}
 
-                      {job.url && (
-                        <a href={job.url} target="_blank" rel="noreferrer" className="btn btn--ghost btn--sm" title="Buka portal asli">
-                          <ExternalLink size={14} />
-                        </a>
-                      )}
-
                       <button type="button" className="btn btn--ghost btn--sm" onClick={() => handleDeleteJob(job.id)} title="Hapus">
                         <Trash2 size={14} />
                       </button>
@@ -1105,6 +1166,271 @@ export default function JobsView({
           )}
         </div>
       </div>
+
+      {/* Job Detail & Requirements Modal */}
+      {selectedJob && (
+        <div className="modal-backdrop" onClick={() => setSelectedJob(null)}>
+          <div
+            className="modal-panel"
+            style={{ maxWidth: 740, maxHeight: '88vh', display: 'flex', flexDirection: 'column', gap: 14 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head" style={{ alignItems: 'flex-start' }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                  <span
+                    className={`score-pill ${
+                      selectedJob.match_score >= 75
+                        ? 'score-pill--high'
+                        : selectedJob.match_score >= 55
+                        ? 'score-pill--mid'
+                        : 'score-pill--low'
+                    }`}
+                  >
+                    {selectedJob.match_score}% Match
+                  </span>
+                  <span className="badge badge--info">{selectedJob.country}</span>
+                  <span
+                    className={`badge ${
+                      selectedJob.experience_level === 'fresh_grad'
+                        ? 'badge--success'
+                        : selectedJob.experience_level === 'junior'
+                        ? 'badge--accent'
+                        : 'badge--neutral'
+                    }`}
+                  >
+                    {selectedJob.experience_label || LEVEL_LABELS[selectedJob.experience_level] || 'Cek di Situs'}
+                  </span>
+                  <span className="badge badge--neutral">
+                    {SOURCE_LABELS[selectedJob.source] || selectedJob.source}
+                  </span>
+                </div>
+                <h2 style={{ fontSize: 18, lineHeight: 1.3 }}>{selectedJob.title}</h2>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 6, fontSize: 13, color: 'var(--ink-secondary)' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Building2 size={14} /> <strong style={{ color: 'var(--ink-primary)' }}>{selectedJob.company}</strong>
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <MapPin size={14} /> {selectedJob.location || selectedJob.country}
+                  </span>
+                  {selectedJob.work_type && (
+                    <span className="badge badge--neutral">{selectedJob.work_type}</span>
+                  )}
+                  {selectedJob.salary && (
+                    <span style={{ color: 'var(--status-success)', fontWeight: 600 }}>{selectedJob.salary}</span>
+                  )}
+                  {selectedJob.posted_at && (
+                    <span className="mono" style={{ fontSize: 11.5 }}>Diposting: {selectedJob.posted_at}</span>
+                  )}
+                </div>
+              </div>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setSelectedJob(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14, paddingRight: 4 }}>
+              {/* Match reasons & Tags */}
+              {((selectedJob.match_reasons || []).length > 0 || (selectedJob.tags || []).length > 0) && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {(selectedJob.match_reasons || []).map((r, i) => (
+                    <span key={`r-${i}`} className="badge badge--accent" style={{ fontSize: 11.5 }}>
+                      {r}
+                    </span>
+                  ))}
+                  {(selectedJob.tags || []).slice(0, 8).map((t, i) => (
+                    <span key={`t-${i}`} className="badge badge--neutral" style={{ fontSize: 11 }}>
+                      #{t}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Full Description & Requirements */}
+              <div
+                style={{
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '14px 16px',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    marginBottom: 10,
+                  }}
+                >
+                  <strong style={{ fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <FileText size={14} color="var(--accent-primary)" />
+                    Deskripsi & Persyaratan Lowongan
+                  </strong>
+                  {loadingDetail && (
+                    <span style={{ fontSize: 11.5, color: 'var(--accent-primary-ink)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <RefreshCw size={12} className="spin" /> Mengambil syarat lengkap dari situs asli...
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    whiteSpace: 'pre-wrap',
+                    fontSize: 13,
+                    lineHeight: 1.65,
+                    color: 'var(--ink-primary)',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {selectedJob.description || 'Deskripsi singkat belum tersedia di preview. Klik "Buka Web Asli" di bawah untuk melihat persyaratan lengkap langsung di portal resminya.'}
+                </div>
+
+                {!loadingDetail && (selectedJob.description || '').length < 360 && selectedJob.url && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      paddingTop: 10,
+                      borderTop: '1px dashed var(--border-subtle)',
+                      fontSize: 12,
+                      color: 'var(--ink-secondary)',
+                    }}
+                  >
+                    Portal sumber ({getHostLabel(selectedJob.url)}) hanya menampilkan ringkasan publik. Klik tombol{' '}
+                    <strong>Buka Web Asli</strong> di bawah untuk membaca kualifikasi penuh & melamar langsung di situsnya.
+                  </div>
+                )}
+              </div>
+
+              {/* HR Email & Direct Source URL */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 'var(--radius-md)',
+                    padding: '10px 12px',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ color: 'var(--ink-muted)', fontSize: 11, marginBottom: 4 }}>Email HR Terdeteksi</div>
+                  {selectedJob.hr_email ? (
+                    <strong style={{ color: 'var(--accent-primary-ink)', wordBreak: 'break-all' }}>{selectedJob.hr_email}</strong>
+                  ) : (
+                    <span style={{ color: 'var(--ink-secondary)' }}>Belum ditemukan — klik tombol Cari Email HR</span>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 'var(--radius-md)',
+                    padding: '10px 12px',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ color: 'var(--ink-muted)', fontSize: 11, marginBottom: 4 }}>Link Situs Asli</div>
+                  {selectedJob.url ? (
+                    <a
+                      href={selectedJob.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: 'var(--accent-primary-ink)', wordBreak: 'break-all', textDecoration: 'underline' }}
+                    >
+                      {selectedJob.url}
+                    </a>
+                  ) : (
+                    <span style={{ color: 'var(--ink-secondary)' }}>Tidak ada URL eksternal</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Footer Action Buttons */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+                paddingTop: 10,
+                borderTop: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {selectedJob.url && (
+                  <a
+                    href={selectedJob.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn--secondary"
+                  >
+                    <ExternalLink size={14} /> Buka Web Asli ({getHostLabel(selectedJob.url)})
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  disabled={busyJobId === selectedJob.id}
+                  onClick={async () => {
+                    await handleFindHr(selectedJob);
+                    const refreshed = await api.getJobDetail(selectedJob.id).catch(() => null);
+                    if (refreshed?.job) setSelectedJob(refreshed.job);
+                  }}
+                >
+                  <Mail size={14} /> {selectedJob.hr_email ? 'Refresh HR' : 'Cari Email HR'}
+                </button>
+                {selectedJob.linkedin_hr_url && (
+                  <a
+                    href={selectedJob.linkedin_hr_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn--subtle"
+                  >
+                    <Users size={14} /> HR LinkedIn
+                  </a>
+                )}
+              </div>
+
+              {selectedJob.application_id ? (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => {
+                    const appId = selectedJob.application_id;
+                    setSelectedJob(null);
+                    onOpenApplication(appId);
+                  }}
+                >
+                  Buka & Kirim Lamaran
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={busyJobId === selectedJob.id}
+                  onClick={() => {
+                    const jobToTailor = selectedJob;
+                    setSelectedJob(null);
+                    handleTailor(jobToTailor);
+                  }}
+                >
+                  <Sparkles size={14} /> Siapkan Lamaran
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Import Modal */}
       {showAddModal && (

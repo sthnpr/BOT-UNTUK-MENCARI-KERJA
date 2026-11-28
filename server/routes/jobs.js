@@ -1,6 +1,12 @@
 import express from 'express';
 import { db, getProfile, updateProfile, getAutomationConfig, formatJobRow, logActivity } from '../db/database.js';
-import { fetchAllEnabledJobSources, parseJobFromUrl, getDemoIndonesiaJobs, detectCountryTag } from '../services/jobSources.js';
+import {
+  fetchAllEnabledJobSources,
+  parseJobFromUrl,
+  fetchLiveJobDetail,
+  getDemoIndonesiaJobs,
+  detectCountryTag,
+} from '../services/jobSources.js';
 import { discoverHrEmailsForJob, buildLinkedInHrSearchUrl } from '../services/hrEmailFinder.js';
 import { upsertDiscoveredJobs } from '../services/scheduler.js';
 import {
@@ -52,6 +58,7 @@ router.get('/', (req, res) => {
     SELECT j.*, a.id AS application_id, a.status AS application_status, a.ats_score_after
     FROM jobs j
     LEFT JOIN applications a ON a.job_id = j.id
+    WHERE (j.external_id IS NULL OR j.external_id NOT LIKE 'corp:portal:%')
     ORDER BY j.match_score DESC, j.discovered_at DESC
     LIMIT ?
   `).all(Math.min(500, Number(limit) || 300));
@@ -464,6 +471,88 @@ router.post('/import-csv', (req, res) => {
     res.json({ ok: true, added, updated, totalParsed: rawJobs.length });
   } catch (err) {
     res.status(400).json({ error: err.message });
+  }
+});
+
+router.get('/:id/detail', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare(`
+      SELECT j.*, a.id AS application_id, a.status AS application_status, a.ats_score_after
+      FROM jobs j
+      LEFT JOIN applications a ON a.job_id = j.id
+      WHERE j.id = ?
+    `).get(id);
+    if (!row) return res.status(404).json({ error: 'Lowongan tidak ditemukan.' });
+
+    let job = formatJobRow(row);
+    let liveFetched = false;
+
+    // Fetch live full requirements from source site if description is short / summary-only
+    const needsLiveDetail =
+      (job.description || '').length < 450 ||
+      ['dealls', 'maganghub', 'smartrecruiters'].includes(job.source);
+
+    if (needsLiveDetail && job.url) {
+      const detail = await fetchLiveJobDetail(job);
+      if (detail.fetched && detail.description && detail.description.length > (job.description || '').length) {
+        liveFetched = true;
+        const expInfo = detectExperienceFromSite(
+          job.title,
+          detail.description,
+          job.experience_level === 'unspecified' ? '' : job.experience_level,
+          job.experience_label
+        );
+        const newHrEmail = job.hr_email || detail.emails?.[0] || '';
+        const newHrConf = job.hr_email ? job.hr_email_confidence : (detail.emails?.[0] ? 'verified_jd' : job.hr_email_confidence || 'none');
+
+        db.prepare(`
+          UPDATE jobs SET
+            description = ?,
+            experience_level = ?,
+            experience_label = ?,
+            hr_email = COALESCE(NULLIF(?, ''), hr_email),
+            hr_email_confidence = ?,
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).run(
+          detail.description,
+          expInfo.level,
+          expInfo.label,
+          newHrEmail,
+          newHrConf,
+          id
+        );
+
+        const refreshed = db.prepare(`
+          SELECT j.*, a.id AS application_id, a.status AS application_status, a.ats_score_after
+          FROM jobs j
+          LEFT JOIN applications a ON a.job_id = j.id
+          WHERE j.id = ?
+        `).get(id);
+        job = formatJobRow(refreshed);
+      }
+    }
+
+    const expFallback = job.experience_label
+      ? { level: job.experience_level || 'unspecified', label: job.experience_label }
+      : detectExperienceFromSite(job.title, job.description);
+
+    res.json({
+      ok: true,
+      liveFetched,
+      job: {
+        ...job,
+        country: detectCountryTag(`${job.location || ''} ${job.country || ''}`),
+        experience_level: expFallback.level,
+        experience_label: expFallback.label,
+        linkedin_hr_url: job.linkedin_hr_url || buildLinkedInHrSearchUrl(job.company, job.location),
+        application_id: row.application_id || null,
+        application_status: row.application_status || null,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

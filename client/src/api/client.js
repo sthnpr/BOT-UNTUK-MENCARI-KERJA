@@ -99,6 +99,7 @@ export const api = {
     });
     return request(`/api/jobs${qs.toString() ? `?${qs}` : ''}`);
   },
+  getJobDetail: (jobId) => request(`/api/jobs/${jobId}/detail`),
   searchJobs: (body = {}) => request('/api/jobs/search', { method: 'POST', body: JSON.stringify(body) }),
   seedDemoJobs: () => request('/api/jobs/seed-demo', { method: 'POST' }),
   parseJobUrl: (url) => request('/api/jobs/parse-url', { method: 'POST', body: JSON.stringify({ url }) }),

@@ -626,167 +626,9 @@ export async function searchCorporatePortals(expandedTerms = [], locations = [])
     })
   );
 
-  // 3. Official Corporate Portal Direct Search Radars for Major Saudi / Middle East / Energy / Indonesia Giants
-  // Many Fortune-500 energy companies (Saudi Aramco, SLB, Shell, Baker Hughes, Halliburton, ADNOC, QatarEnergy, ARGAS)
-  // host jobs behind SPA portals (Workday / Oracle Cloud / Phenom). Providing direct keyword-targeted portal entries + HR contacts
-  // ensures the user NEVER misses them!
-  const isEnergyOrEng = /geophys|geolog|geoscien|seismic|petrol|mining|reservoir|drilling|subsurface|engineer|hse|gis|chemical|mechanical|electrical|civil/i.test(allTermsLower);
-  const wantsMiddleEast = !locations.length || /saudi|riyadh|dhahran|dammam|khobar|uae|abu dhabi|dubai|qatar|doha|oman|kuwait|worldwide|global/i.test(locText);
-  const wantsIndonesia = !locations.length || /indonesia|jakarta|balikpapan|pekanbaru|morowali|papua/i.test(locText);
-
-  const directPortals = [];
-  if (wantsMiddleEast) {
-    directPortals.push(
-      {
-        id: 'aramco-sa',
-        company: 'Saudi Aramco',
-        domain: 'aramco.com',
-        location: 'Dhahran / Eastern Province, Saudi Arabia',
-        country: 'Saudi Arabia',
-        title: `${primaryTerm} — Direct Career Portal & Global Recruitment`,
-        url: `https://www.aramco.com/en/careers/for-non-saudi-applicants`,
-        hr_email: 'globalrecruitment@aramco.com',
-        desc: `Portal Rekrutmen Internasional Resmi Saudi Aramco (Dhahran, Arab Saudi) untuk bidang ${expandedTerms.slice(0, 4).join(', ')}. Kirimkan CV yang telah disesuaikan ke tim Global Recruitment / Aramco Overseas atau lamar langsung melalui portal resmi Aramco.`,
-      },
-      {
-        id: 'slb-me',
-        company: 'SLB (Schlumberger)',
-        domain: 'slb.com',
-        location: 'Dhahran (Saudi Arabia) / Abu Dhabi (UAE) / Global',
-        country: 'Saudi Arabia',
-        title: `${primaryTerm} — SLB Global Careers (${expandedTerms[1] || primaryTerm})`,
-        url: `https://careers.slb.com/job-listing?keywords=${encodeURIComponent(primaryTerm)}`,
-        hr_email: 'recruiting@slb.com',
-        desc: `Pencarian langsung Portal Karir Resmi SLB (Schlumberger) untuk posisi ${expandedTerms.slice(0, 4).join(', ')} di Timur Tengah (Arab Saudi, UAE, Qatar, Oman) & Global.`,
-      },
-      {
-        id: 'bakerhughes-sa',
-        company: 'Baker Hughes',
-        domain: 'bakerhughes.com',
-        location: 'Dammam / Al Khobar, Saudi Arabia & UAE',
-        country: 'Saudi Arabia',
-        title: `${primaryTerm} — Baker Hughes Energy Technology Careers`,
-        url: `https://careers.bakerhughes.com/global/en/search-results?keywords=${encodeURIComponent(primaryTerm)}`,
-        hr_email: 'careers@bakerhughes.com',
-        desc: `Portal Resmi Baker Hughes untuk bidang ${expandedTerms.slice(0, 4).join(', ')} di Dammam / Dhahran (Saudi Arabia), Abu Dhabi (UAE), dan operasi global.`,
-      },
-      {
-        id: 'halliburton-sa',
-        company: 'Halliburton',
-        domain: 'halliburton.com',
-        location: 'Al Khobar, Saudi Arabia / Middle East',
-        country: 'Saudi Arabia',
-        title: `${primaryTerm} — Halliburton Official Job Portal`,
-        url: `https://jobs.halliburton.com/search-jobs/${encodeURIComponent(primaryTerm)}`,
-        hr_email: 'globalhiring@halliburton.com',
-        desc: `Portal Resmi Halliburton untuk posisi ${expandedTerms.slice(0, 4).join(', ')} di Arab Saudi (Al Khobar / Dhahran), UAE, Qatar, dan Asia Pasifik.`,
-      },
-      {
-        id: 'adnoc-uae',
-        company: 'ADNOC Group',
-        domain: 'adnoc.ae',
-        location: 'Abu Dhabi, United Arab Emirates',
-        country: 'UAE',
-        title: `${primaryTerm} — ADNOC Group Careers`,
-        url: `https://jobs.adnoc.ae/us/en/search-results?keywords=${encodeURIComponent(primaryTerm)}`,
-        hr_email: 'recruitment@adnoc.ae',
-        desc: `Portal Karir Resmi ADNOC Group (Abu Dhabi, UAE) untuk profesional ${expandedTerms.slice(0, 4).join(', ')}.`,
-      },
-      {
-        id: 'qatarenergy-qa',
-        company: 'QatarEnergy',
-        domain: 'qatarenergy.qa',
-        location: 'Doha, Qatar',
-        country: 'Qatar',
-        title: `${primaryTerm} — QatarEnergy Official Recruitment`,
-        url: `https://www.qatarenergy.qa/en/careers`,
-        hr_email: 'recruitment@qatarenergy.qa',
-        desc: `Portal Rekrutmen Resmi QatarEnergy (Doha, Qatar) untuk spesialis ${expandedTerms.slice(0, 4).join(', ')}.`,
-      }
-    );
-
-    if (isEnergyOrEng) {
-      directPortals.push({
-        id: 'argas-sa',
-        company: 'ARGAS (Arabian Geophysical & Surveying Co.)',
-        domain: 'argas.com',
-        location: 'Al Khobar / Dhahran, Saudi Arabia',
-        country: 'Saudi Arabia',
-        title: `${primaryTerm} — ARGAS Seismic & Geoscience Saudi Arabia`,
-        url: `https://www.argas.com/careers`,
-        hr_email: 'careers@argas.com',
-        desc: `ARGAS adalah perusahaan akuisisi & pengolahan data geofisika/seismik terbesar di Arab Saudi (mitra utama Saudi Aramco). Menerima lamaran spesialis Geofisika, Seismik, Geologi, dan Geodesi.`,
-      });
-    }
-  }
-
-  if (isEnergyOrEng || wantsIndonesia) {
-    directPortals.push({
-      id: 'shell-global',
-      company: 'Shell',
-      domain: 'shell.com',
-      location: 'Global / Malaysia / Qatar / Europe',
-      country: wantsMiddleEast ? 'Qatar' : 'Malaysia',
-      title: `${primaryTerm} — Shell Official Talent Hub`,
-      url: `https://jobs.shell.com/search-jobs/${encodeURIComponent(primaryTerm)}`,
-      hr_email: 'careers@shell.com',
-      desc: `Pencarian langsung Portal Karir Resmi Shell untuk posisi ${expandedTerms.slice(0, 4).join(', ')}.`,
-    });
-  }
-
-  if (wantsIndonesia && isEnergyOrEng) {
-    directPortals.push(
-      {
-        id: 'medco-id',
-        company: 'PT Medco Energi Internasional Tbk',
-        domain: 'medcoenergi.com',
-        location: 'Jakarta Selatan / Blok Migas Indonesia',
-        country: 'Indonesia',
-        title: `${primaryTerm} — Medco Energi Career Portal`,
-        url: `https://www.medcoenergi.com/id/subpage/view/81`,
-        hr_email: 'hr.recruitment@medcoenergi.com',
-        desc: `Portal Rekrutmen Resmi PT Medco Energi Internasional Tbk untuk profesional ${expandedTerms.slice(0, 4).join(', ')}.`,
-      },
-      {
-        id: 'petrosea-id',
-        company: 'PT Petrosea Tbk',
-        domain: 'petrosea.com',
-        location: 'Jakarta / Balikpapan / Site Tambang Indonesia',
-        country: 'Indonesia',
-        title: `${primaryTerm} — PT Petrosea Tbk Official Recruitment`,
-        url: `https://www.petrosea.com/career/`,
-        hr_email: 'recruitment@petrosea.com',
-        desc: `Rekrutmen resmi PT Petrosea Tbk untuk bidang Engineering, Mining, Geoscience & Operations.`,
-      }
-    );
-  }
-
-  const today = new Date().toISOString().slice(0, 10);
-  for (const p of directPortals) {
-    results.push({
-      external_id: `corp:portal:${p.id}:${primaryTerm.toLowerCase().replace(/\s+/g, '-')}`,
-      source: 'corporate_portals',
-      title: p.title,
-      company: p.company,
-      company_domain: p.domain,
-      company_logo: `https://logo.clearbit.com/${p.domain}`,
-      location: p.location,
-      country: p.country,
-      work_type: 'Full-time',
-      salary: '',
-      url: p.url,
-      career_portal_url: p.url,
-      hr_email: p.hr_email,
-      hr_email_confidence: 'company_site',
-      hr_candidates: [
-        { email: p.hr_email, source: `Portal Resmi ${p.company}`, confidence: 'company_site', mxValid: true },
-      ],
-      description: p.desc,
-      tags: [primaryTerm, p.country, 'Official Portal'],
-      posted_at: today,
-    });
-  }
-
+  // Only return genuine live-scraped vacancies (TotalEnergies Avature & Greenhouse ATS).
+  // Verified corporate HR emails & career portal URLs for real jobs (Medco, Pertamina, SLB, Aramco, Shell, etc.)
+  // are still attached automatically via attachCorporateMetadata() from hrEmailFinder.js.
   return results;
 }
 
@@ -1620,6 +1462,135 @@ export async function parseJobFromUrl(url) {
     description: bodyText,
     hr_email: emails[0] || '',
   };
+}
+
+/**
+ * Fetches full live job description, requirements/qualifications, and HR emails directly
+ * from the source website on demand when a user clicks "Detail & Syarat".
+ */
+export async function fetchLiveJobDetail(job) {
+  const url = String(job?.url || '').trim();
+  if (!url || !/^https?:\/\//i.test(url)) {
+    return { fetched: false, description: job?.description || '', requirements: [], emails: [] };
+  }
+
+  try {
+    // 1. Dealls Indonesia — extract full responsibilities + requirements from SSR __NEXT_DATA__
+    if (job.source === 'dealls' || /dealls\.com\/loker\//i.test(url)) {
+      const res = await fetchWithTimeout(url, { headers: { 'User-Agent': BROWSER_UA } }, 9000);
+      if (res.ok) {
+        const html = await res.text();
+        const $ = cheerio.load(html);
+        const nextRaw = $('#__NEXT_DATA__').text();
+        if (nextRaw) {
+          const nd = JSON.parse(nextRaw);
+          const queries = nd?.props?.pageProps?.dehydratedState?.queries || [];
+          const hit = queries
+            .map((q) => q?.state?.data?.data || q?.state?.data)
+            .find((d) => d && (d.requirements || d.responsibilities || d.description));
+          if (hit) {
+            const parts = [];
+            if (hit.description) parts.push(`Deskripsi Pekerjaan:\n${stripHtml(hit.description)}`);
+            if (hit.responsibilities) parts.push(`Tanggung Jawab:\n${stripHtml(hit.responsibilities)}`);
+            if (hit.requirements) parts.push(`Persyaratan & Kualifikasi:\n${stripHtml(hit.requirements)}`);
+            const skills = (hit.candidatePreference?.skills || []).map((s) => s.name).filter(Boolean);
+            if (skills.length) parts.push(`Keahlian Dibutuhkan:\n${skills.join(', ')}`);
+            if (hit.candidatePreference?.minimumGpa) parts.push(`Minimal IPK: ${hit.candidatePreference.minimumGpa}`);
+            if (hit.candidatePreference?.age?.restriction) {
+              parts.push(`Rentang Usia: ${hit.candidatePreference.age.min || '-'} – ${hit.candidatePreference.age.max || '-'} tahun`);
+            }
+            const fullDesc = parts.join('\n\n').slice(0, 7500);
+            if (fullDesc.length > 60) {
+              return {
+                fetched: true,
+                description: fullDesc,
+                emails: extractEmailsFromText(fullDesc),
+              };
+            }
+          }
+        }
+      }
+    }
+
+    // 2. MagangHub Kemnaker RI — extract Deskripsi Lowongan, Kualifikasi, Lokasi, & Materi Skill
+    if (job.source === 'maganghub' || /maganghub\.kemnaker\.go\.id\/magang-nasional\/lowongan\//i.test(url)) {
+      const res = await fetchWithTimeout(url, { headers: { 'User-Agent': BROWSER_UA } }, 9000);
+      if (res.ok) {
+        const html = await res.text();
+        const $ = cheerio.load(html);
+        $('script, style, nav, footer, header').remove();
+        const sections = [];
+        const seenHeadings = new Set();
+        $('h1, h2, h3').each((_, el) => {
+          const heading = $(el).text().replace(/\s+/g, ' ').trim();
+          if (!/deskripsi|kualifikasi|persyaratan|lokasi|skill|alur/i.test(heading)) return;
+          const key = heading.toLowerCase();
+          if (seenHeadings.has(key)) return;
+          seenHeadings.add(key);
+          const block = $(el).parent().text().replace(/\s+/g, ' ').trim();
+          const body = block.startsWith(heading) ? block.slice(heading.length).trim() : block;
+          if (body.length > 10) {
+            sections.push(`${heading}:\n${body.slice(0, 1400)}`);
+          }
+        });
+        if (sections.length > 0) {
+          const fullDesc = sections.join('\n\n').slice(0, 7500);
+          return {
+            fetched: true,
+            description: fullDesc,
+            emails: extractEmailsFromText(fullDesc),
+          };
+        }
+      }
+    }
+
+    // 3. SmartRecruiters Official Public Posting JSON API
+    const srMatch = url.match(/jobs\.smartrecruiters\.com\/([^/]+)\/([A-Za-z0-9-]+)/i);
+    if (srMatch) {
+      const apiUrl = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(srMatch[1])}/postings/${encodeURIComponent(srMatch[2])}`;
+      const res = await fetchWithTimeout(apiUrl, { headers: { 'User-Agent': BROWSER_UA } }, 8500);
+      if (res.ok) {
+        const data = await res.json();
+        const secs = data.jobAd?.sections || {};
+        const parts = [];
+        if (secs.jobDescription?.text) parts.push(`Deskripsi Pekerjaan:\n${stripHtml(secs.jobDescription.text)}`);
+        if (secs.qualifications?.text) parts.push(`Persyaratan & Kualifikasi:\n${stripHtml(secs.qualifications.text)}`);
+        if (secs.additionalInformation?.text) parts.push(`Informasi Tambahan:\n${stripHtml(secs.additionalInformation.text)}`);
+        const fullDesc = parts.join('\n\n').slice(0, 7500);
+        if (fullDesc.length > 60) {
+          return {
+            fetched: true,
+            description: fullDesc,
+            emails: extractEmailsFromText(fullDesc),
+          };
+        }
+      }
+    }
+
+    // 4. Generic public page fetch (skip if already detailed or if protected by login/anti-bot)
+    if ((job.description || '').length < 420 && !/linkedin\.com|jobstreet\.com|seek\.com\.au|t\.me\//i.test(url)) {
+      const res = await fetchWithTimeout(url, { headers: { 'User-Agent': BROWSER_UA } }, 8000);
+      if (res.ok) {
+        const html = await res.text();
+        if (!/cf-browser-verification|captcha|verify you are human|challenge-platform/i.test(html)) {
+          const $ = cheerio.load(html);
+          $('script, style, nav, footer, header').remove();
+          const extracted = stripHtml($('main, article, .job-description, [class*="description"], [class*="qualification"]').first().html() || '').slice(0, 5000);
+          if (extracted.length > (job.description || '').length + 80) {
+            return {
+              fetched: true,
+              description: extracted,
+              emails: extractEmailsFromText(extracted),
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback to existing description
+  }
+
+  return { fetched: false, description: job?.description || '', emails: [] };
 }
 
 export function getDemoIndonesiaJobs() {

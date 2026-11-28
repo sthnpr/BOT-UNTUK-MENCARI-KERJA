@@ -61,7 +61,7 @@ export const CORPORATE_DIRECTORY = [
     match: ['qatarenergy', 'qatar energy', 'qatar petroleum'],
     name: 'QatarEnergy',
     domain: 'qatarenergy.qa',
-    careerUrl: 'https://www.qatarenergy.qa/en/careers',
+    careerUrl: 'https://www.qatarenergy.qa/en/Careers/Pages/default.aspx',
     emails: ['recruitment@qatarenergy.qa'],
   },
   {
@@ -166,7 +166,7 @@ export const CORPORATE_DIRECTORY = [
     match: ['medco'],
     name: 'PT Medco Energi Internasional Tbk',
     domain: 'medcoenergi.com',
-    careerUrl: 'https://www.medcoenergi.com/id/subpage/view/81',
+    careerUrl: 'https://www.medcoenergi.com/id/karir/bergabunglah-bersama-kami/',
     emails: ['hr.recruitment@medcoenergi.com', 'recruitment@medcoenergi.com'],
   },
   {
@@ -187,7 +187,7 @@ export const CORPORATE_DIRECTORY = [
     match: ['petrosea'],
     name: 'PT Petrosea Tbk',
     domain: 'petrosea.com',
-    careerUrl: 'https://www.petrosea.com/career/',
+    careerUrl: 'https://career.petrosea.com/',
     emails: ['recruitment@petrosea.com'],
   },
   {
