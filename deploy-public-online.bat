@@ -25,16 +25,9 @@ start "LamarFlow-API" /min cmd /c "set NODE_ENV=production && node server/index.
 timeout /t 3 /nobreak >nul
 
 echo.
-echo [4/4] Membuka Public HTTPS Tunnel (Cloudflare)...
-echo       Link publik https://xxxx.trycloudflare.com akan muncul di bawah!
-echo       Setiap orang yang buka link ini mendapat akun/Guest terpisah.
+echo [4/4] Membuka Public HTTPS Tunnel (Cloudflare + Cek DNS Otomatis)...
+echo       Tunggu sampai muncul tulisan "LINK PUBLIK SIAP DIBUKA SEKARANG!"
+echo       agar browser tidak terkena DNS_PROBE_FINISHED_NXDOMAIN.
 echo.
-
-where cloudflared >nul 2>nul
-if %errorlevel%==0 (
-  cloudflared tunnel --url http://127.0.0.1:3001
-) else (
-  echo cloudflared belum terinstall global, menjalankan otomatis via npx...
-  npx -y cloudflared tunnel --url http://127.0.0.1:3001
-)
+node scripts/public-tunnel.js
 pause
