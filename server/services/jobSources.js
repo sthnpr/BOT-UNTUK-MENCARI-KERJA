@@ -1,11 +1,12 @@
 import * as cheerio from 'cheerio';
 import { getSetting } from '../db/database.js';
-import { stripHtml, extractEmailsFromText, guessCompanyDomain } from '../utils/text.js';
-import { expandSearchTermsSmart } from '../utils/queryExpander.js';
+import { stripHtml, extractEmailsFromText, guessCompanyDomain, detectExperienceFromSite } from '../utils/text.js';
+import { expandSearchTermsSmart, extractUserSearchTerms } from '../utils/queryExpander.js';
 import { lookupCorporateDirectory, buildLinkedInHrSearchUrl } from './hrEmailFinder.js';
 
 const DEFAULT_TIMEOUT = 11000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT) {
   const controller = new AbortController();
@@ -25,7 +26,7 @@ export function detectCountryTag(locationStr = '') {
   if (/oman|muscat/.test(s)) return 'Oman';
   if (/kuwait/.test(s)) return 'Kuwait';
   if (/bahrain|manama/.test(s)) return 'Bahrain';
-  if (/indonesia|jakarta|bandung|surabaya|balikpapan|pekanbaru|batam|morowali|mimika|papua|kalimantan|sumatra|sulawesi|jawa|yogyakarta|bali|bogor|tangerang|bekasi|semarang|medan|mojokerto|depok|cikarang|karawang|makassar|palembang|manado|aceh|malang|solo|surakarta|samarinda|pontianak|banjarmasin|gresik|sidoarjo|cilegon|serang|banten|lampung|riau/.test(s)) return 'Indonesia';
+  if (/indonesia|jakarta|bandung|surabaya|balikpapan|pekanbaru|batam|morowali|mimika|papua|kalimantan|sumatra|sulawesi|jawa|yogyakarta|jogja|sleman|bantul|bali|denpasar|bogor|tangerang|bekasi|semarang|medan|mojokerto|depok|cikarang|karawang|makassar|palembang|manado|aceh|malang|solo|surakarta|samarinda|pontianak|banjarmasin|gresik|sidoarjo|cilegon|serang|banten|lampung|riau|purwakarta|kudus|merauke|jambi|padang|pekalongan|cirebon|tasikmalaya|sukabumi|pasuruan|jember|kediri|madiun|kab\.|kota adm/.test(s)) return 'Indonesia';
   if (/malaysia|kuala lumpur|selangor|miri|sarawak|sabah|johor|penang/.test(s)) return 'Malaysia';
   if (/singapore/.test(s)) return 'Singapore';
   if (/brunei/.test(s)) return 'Brunei';
@@ -137,7 +138,7 @@ function attachCorporateMetadata(job) {
   };
 }
 
-function parseLinkedInCards(html, fallbackLoc, tagTerms) {
+function parseLinkedInCards(html, fallbackLoc, tagTerms, siteExpLevel = '', siteExpLabel = '') {
   const items = [];
   if (!html || !html.includes('job-search-card')) return items;
   const $ = cheerio.load(html);
@@ -157,6 +158,8 @@ function parseLinkedInCards(html, fallbackLoc, tagTerms) {
     const postedAt = card.find('time').attr('datetime') || '';
     if (!title || !company) return;
 
+    const exp = detectExperienceFromSite(title, '', siteExpLevel, siteExpLabel);
+
     items.push({
       external_id: `linkedin:${jobId || `${company}:${title}:${location}`.toLowerCase().slice(0, 90)}`,
       source: 'linkedin',
@@ -166,10 +169,12 @@ function parseLinkedInCards(html, fallbackLoc, tagTerms) {
       company_logo: logo,
       location,
       country: detectCountryTag(`${location} ${fallbackLoc}`),
-      work_type: /remote/i.test(`${title} ${location}`) ? 'remote' : 'full-time',
+      work_type: /intern|magang/i.test(title) ? 'intern' : /remote/i.test(`${title} ${location}`) ? 'remote' : 'full-time',
+      experience_level: exp.level,
+      experience_label: exp.label,
       salary: '',
       url: link.split('?')[0],
-      description: `Lowongan aktif di ${company} (${location}) untuk posisi ${title}. Ditemukan melalui radar multi-negara (${fallbackLoc}) untuk bidang: ${tagTerms.slice(0, 4).join(', ')}. Gunakan tombol Email HR / Portal Resmi / LinkedIn HR untuk melamar langsung.`,
+      description: `Lowongan aktif di ${company} (${location}) untuk posisi ${title}. Level pengalaman dari LinkedIn: ${exp.label}. Gunakan tombol Email HR / Portal Resmi / LinkedIn HR untuk melamar langsung.`,
       tags: [...new Set([...tagTerms.slice(0, 3), detectCountryTag(`${location} ${fallbackLoc}`), 'LinkedIn'])],
       posted_at: postedAt,
     });
@@ -178,20 +183,26 @@ function parseLinkedInCards(html, fallbackLoc, tagTerms) {
 }
 
 /**
- * Multi-Country LinkedIn Public Search — respects ALL user-selected countries & cities
- * (Saudi Arabia, UAE, Qatar, Indonesia, Malaysia, Australia, UK, Norway, US, etc.)
+ * Multi-Country LinkedIn Public Search — respects ALL user-selected roles, locations,
+ * AND native LinkedIn experience level filters (f_E=1 Internship, f_E=2 Entry Level,
+ * f_E=3 Associate, f_E=4 Mid-Senior, f_E=5 Director) so experience tags reflect LinkedIn's real data!
  */
-export async function searchLinkedInPublic(expandedTerms = [], locations = []) {
+export async function searchLinkedInPublic(searchTerms = [], locations = [], experiencePref = 'any') {
   const results = [];
   const seenIds = new Set();
-  const terms = expandedTerms.length ? expandedTerms : ['Geophysicist'];
+  const terms = searchTerms.length ? searchTerms : ['Management'];
 
-  const orQuery = terms
-    .slice(0, 5)
-    .map((t) => (t.includes(' ') ? `"${t}"` : t))
-    .join(' OR ');
+  // Split up to 6 distinct user terms into compact OR groups (max 3 terms per group) so ALL roles are covered
+  const queryBatches = [];
+  for (let i = 0; i < Math.min(terms.length, 6); i += 3) {
+    const batch = terms
+      .slice(i, i + 3)
+      .map((t) => (t.includes(' ') ? `"${t}"` : t))
+      .join(' OR ');
+    if (batch) queryBatches.push(batch);
+  }
 
-  const rawLocs = locations.length ? locations : ['Indonesia', 'Saudi Arabia', 'United Arab Emirates'];
+  const rawLocs = locations.length ? locations : ['Indonesia'];
   const searchLocs = [
     ...new Set(
       rawLocs
@@ -201,49 +212,90 @@ export async function searchLinkedInPublic(expandedTerms = [], locations = []) {
         })
         .filter(Boolean)
     ),
-  ].slice(0, 6);
+  ].slice(0, 4);
 
-  // Process in waves of 2 concurrent locations with polite 650ms stagger so Saudi, UAE, Indonesia, Malaysia, etc. ALL get searched fast without HTTP 429!
-  for (let i = 0; i < searchLocs.length; i += 2) {
-    if (i > 0) await sleep(650);
-    const wave = searchLocs.slice(i, i + 2);
+  // Map user experience preference to real LinkedIn f_E filter buckets!
+  const expBuckets = (() => {
+    if (experiencePref === 'fresh_grad') {
+      return [
+        { fE: '1', level: 'fresh_grad', label: 'Magang / Intern (LinkedIn)' },
+        { fE: '2', level: 'fresh_grad', label: 'Entry Level / Fresh Grad (LinkedIn)' },
+      ];
+    }
+    if (experiencePref === '1-2') {
+      return [
+        { fE: '2', level: 'fresh_grad', label: 'Entry Level / 0–1 thn (LinkedIn)' },
+        { fE: '3', level: 'junior', label: 'Associate / 1–2 thn (LinkedIn)' },
+      ];
+    }
+    if (experiencePref === '3-5') {
+      return [
+        { fE: '3', level: 'junior', label: 'Associate (LinkedIn)' },
+        { fE: '4', level: 'mid', label: 'Mid-Senior (LinkedIn)' },
+      ];
+    }
+    if (experiencePref === '5+') {
+      return [
+        { fE: '4', level: 'senior', label: 'Mid-Senior / Senior (LinkedIn)' },
+        { fE: '5', level: 'manager', label: 'Director / Manager (LinkedIn)' },
+      ];
+    }
+    // Default / 'any': query Entry Level + Associate + General so fresh grad & experienced both show up accurately
+    return [
+      { fE: '2', level: 'fresh_grad', label: 'Entry Level / Fresh Grad (LinkedIn)' },
+      { fE: '3', level: 'junior', label: 'Associate / 1–2 thn (LinkedIn)' },
+      { fE: '', level: 'unspecified', label: 'Cek di LinkedIn (tidak dicantumkan)' },
+    ];
+  })();
+
+  const requestPlan = [];
+  for (const loc of searchLocs) {
+    for (const qBatch of queryBatches) {
+      for (const bucket of expBuckets) {
+        requestPlan.push({ loc, qBatch, bucket });
+      }
+    }
+  }
+
+  // Run politely in waves of 2 with 550ms stagger to avoid HTTP 429
+  for (let i = 0; i < Math.min(requestPlan.length, 10); i += 2) {
+    if (i > 0) await sleep(550);
+    const wave = requestPlan.slice(i, i + 2);
     await Promise.all(
-      wave.map(async (loc) => {
-        for (const start of [0, 25]) {
-          if (start > 0) await sleep(500);
-          const url = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(orQuery)}&location=${encodeURIComponent(loc)}&start=${start}`;
-          try {
-            const res = await fetchWithTimeout(url, {
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-                'Accept-Language': 'en-US,en;q=0.9,id-ID;q=0.8',
-              },
-            });
-            if (!res.ok) break;
-            const html = await res.text();
-            const cards = parseLinkedInCards(html, loc, terms);
-            if (cards.length === 0) break;
-            for (const c of cards) {
-              if (!seenIds.has(c.external_id)) {
-                seenIds.add(c.external_id);
-                results.push(c);
-              }
+      wave.map(async ({ loc, qBatch, bucket }) => {
+        const fEParam = bucket.fE ? `&f_E=${bucket.fE}` : '';
+        const url = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(qBatch)}&location=${encodeURIComponent(loc)}${fEParam}&start=0`;
+        try {
+          const res = await fetchWithTimeout(url, {
+            headers: {
+              'User-Agent': BROWSER_UA,
+              'Accept-Language': 'en-US,en;q=0.9,id-ID;q=0.8',
+            },
+          });
+          if (!res.ok) return;
+          const html = await res.text();
+          const cards = parseLinkedInCards(html, loc, terms, bucket.level, bucket.label);
+          for (const c of cards) {
+            if (!seenIds.has(c.external_id)) {
+              seenIds.add(c.external_id);
+              results.push(c);
             }
-          } catch {
-            break;
           }
+        } catch {
+          // ignore
         }
       })
     );
   }
 
-  return results.slice(0, 65);
+  return results.slice(0, 80);
 }
 
 /**
- * Native JobStreet (Indonesia, Malaysia, Singapore, Philippines) & SEEK (Australia) v5 JSON Search!
+ * Native JobStreet (Indonesia, Malaysia, Singapore) & SEEK (Australia) v5 JSON Search!
+ * Covers ALL user-entered comma-separated roles cleanly (up to 6).
  */
-export async function searchJobStreetRegional(expandedTerms = [], locations = []) {
+export async function searchJobStreetRegional(searchTerms = [], locations = [], experiencePref = 'any') {
   const results = [];
   const seen = new Set();
   const locText = locations.join(' ').toLowerCase();
@@ -261,7 +313,6 @@ export async function searchJobStreetRegional(expandedTerms = [], locations = []
   if (/australia|perth|brisbane|sydney|melbourne/i.test(locText)) {
     markets.push({ siteKey: 'AU-Main', country: 'Australia', jobHost: 'https://www.seek.com.au/job' });
   }
-  // Always include ID-Main & MY-Main & AU-Main when searching worldwide or multi-region
   if (markets.length === 0 && /worldwide|global|remote/i.test(locText)) {
     markets.push(
       { siteKey: 'ID-Main', country: 'Indonesia', jobHost: 'https://id.jobstreet.com/id/job' },
@@ -270,104 +321,151 @@ export async function searchJobStreetRegional(expandedTerms = [], locations = []
     );
   }
 
-  const probeTerms = expandedTerms.slice(0, 2);
+  // Probe ALL distinct user terms (up to 6), and add a fresh-grad pass when user selects fresh_grad!
+  const probeTerms = searchTerms.slice(0, 6);
+  const queriesToRun = probeTerms.map((kw) => ({ kw, extra: '' }));
+  if (experiencePref === 'fresh_grad' && probeTerms[0]) {
+    queriesToRun.push({ kw: `${probeTerms[0]} fresh graduate`, extra: 'fresh_grad' });
+  }
 
   await Promise.all(
     markets.map(async (mkt) => {
-      for (const kw of probeTerms) {
-        try {
-          const url = `https://www.seek.com.au/api/jobsearch/v5/search?siteKey=${mkt.siteKey}&sourcesystem=houston&keywords=${encodeURIComponent(kw)}&pageSize=15`;
-          const res = await fetchWithTimeout(url, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36' },
-          });
-          if (!res.ok) continue;
-          const data = await res.json();
-          for (const item of data.data || []) {
-            const extId = `jobstreet:${item.id}`;
-            if (seen.has(extId)) continue;
-            seen.add(extId);
-            const company = item.companyName || item.advertiser?.description || 'Perusahaan (JobStreet)';
-            const locLabel = item.locations?.map((l) => l.label).join(', ') || mkt.country;
-            const bullets = Array.isArray(item.bulletPoints) ? item.bulletPoints.map((b) => `• ${b}`).join('\n') : '';
-            const desc = [item.teaser || '', bullets].filter(Boolean).join('\n\n');
-
-            results.push({
-              external_id: extId,
-              source: 'jobstreet',
-              title: item.title || '',
-              company,
-              company_domain: guessCompanyDomain(company),
-              company_logo: item.branding?.serpLogoUrl || '',
-              location: `${locLabel} (${mkt.country})`,
-              country: mkt.country,
-              work_type: item.workTypes?.[0] || 'Full time',
-              salary: item.salaryLabel || '',
-              url: `${mkt.jobHost}/${item.id}`,
-              description: desc || `${item.title} di ${company} (${locLabel}).`,
-              tags: [kw, mkt.country, 'JobStreet / SEEK'],
-              posted_at: (item.listingDate || '').slice(0, 10),
+      await Promise.all(
+        queriesToRun.slice(0, 6).map(async ({ kw, extra }) => {
+          try {
+            const url = `https://www.seek.com.au/api/jobsearch/v5/search?siteKey=${mkt.siteKey}&sourcesystem=houston&keywords=${encodeURIComponent(kw)}&pageSize=12`;
+            const res = await fetchWithTimeout(url, {
+              headers: { 'User-Agent': BROWSER_UA },
             });
+            if (!res.ok) return;
+            const data = await res.json();
+            for (const item of data.data || []) {
+              const extId = `jobstreet:${item.id}`;
+              if (seen.has(extId)) continue;
+              seen.add(extId);
+              const company = item.companyName || item.advertiser?.description || 'Perusahaan (JobStreet)';
+              const locLabel = item.locations?.map((l) => l.label).join(', ') || mkt.country;
+              const bullets = Array.isArray(item.bulletPoints) ? item.bulletPoints.map((b) => `• ${b}`).join('\n') : '';
+              const desc = [item.teaser || '', bullets].filter(Boolean).join('\n\n');
+              const exp = detectExperienceFromSite(
+                item.title || '',
+                desc,
+                extra === 'fresh_grad' ? 'fresh_grad' : '',
+                extra === 'fresh_grad' ? 'Fresh Grad (JobStreet)' : ''
+              );
+
+              results.push({
+                external_id: extId,
+                source: 'jobstreet',
+                title: item.title || '',
+                company,
+                company_domain: guessCompanyDomain(company),
+                company_logo: item.branding?.serpLogoUrl || '',
+                location: `${locLabel} (${mkt.country})`,
+                country: mkt.country,
+                work_type: item.workTypes?.[0] || 'Full time',
+                experience_level: exp.level,
+                experience_label: exp.label,
+                salary: item.salaryLabel || '',
+                url: `${mkt.jobHost}/${item.id}`,
+                description: desc || `${item.title} di ${company} (${locLabel}).`,
+                tags: [kw, mkt.country, 'JobStreet / SEEK'],
+                posted_at: (item.listingDate || '').slice(0, 10),
+              });
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
-        }
-      }
+        })
+      );
     })
   );
 
-  return results.slice(0, 35);
+  return results.slice(0, 60);
+}
+
+function mapKalibrrExperience(j) {
+  const workExp = Number(j.work_experience || 0);
+  if (j.is_open_to_fresh_grads) {
+    return { level: 'fresh_grad', label: 'Terbuka Fresh Grad (Kalibrr)' };
+  }
+  if (workExp > 0 && workExp <= 100) return { level: 'fresh_grad', label: 'Magang / Fresh Grad (Kalibrr)' };
+  if (workExp > 100 && workExp <= 200) return { level: 'junior', label: 'Junior / 1–2 thn (Kalibrr)' };
+  if (workExp > 200 && workExp <= 300) return { level: 'mid', label: 'Mid-Level / 3–5 thn (Kalibrr)' };
+  if (workExp > 300 && workExp <= 400) return { level: 'senior', label: 'Senior / Lead (Kalibrr)' };
+  if (workExp > 400) return { level: 'manager', label: 'Manager / Exec (Kalibrr)' };
+  return { level: 'unspecified', label: 'Cek di Kalibrr' };
 }
 
 /**
  * Kalibrr Public Corporate Search API (Indonesia & SEA)
+ * Reads real Kalibrr work_experience + is_open_to_fresh_grads metadata!
  */
-export async function searchKalibrr(expandedTerms = [], locations = []) {
+export async function searchKalibrr(searchTerms = [], locations = [], experiencePref = 'any') {
   const locText = locations.join(' ').toLowerCase();
   if (locations.length > 0 && !/indonesia|jakarta|bandung|surabaya|balikpapan|morowali|papua|yogyakarta|bali|worldwide|remote/i.test(locText)) {
     return [];
   }
   const results = [];
   const seen = new Set();
-  for (const kw of expandedTerms.slice(0, 2)) {
-    try {
-      const url = `https://www.kalibrr.com/kjs/job_board/search?limit=12&offset=0&text=${encodeURIComponent(kw)}&country=Indonesia`;
-      const res = await fetchWithTimeout(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-      if (!res.ok) continue;
-      const data = await res.json();
-      for (const j of data.jobs || []) {
-        const extId = `kalibrr:${j.id}`;
-        if (seen.has(extId)) continue;
-        seen.add(extId);
-        const city = j.google_location?.address_components?.city || 'Indonesia';
-        const desc = stripHtml(`${j.description || ''}\n\nKualifikasi:\n${j.qualifications || ''}`).slice(0, 6000);
-        const companySlug = j.company?.code || '';
-        const jobUrl = j.apply_redirect_url || (companySlug && j.slug ? `https://www.kalibrr.com/c/${companySlug}/jobs/${j.id}/${j.slug}` : 'https://www.kalibrr.com');
-        const salary = j.salary_shown && j.base_salary
-          ? `${j.salary_currency || 'IDR'} ${Number(j.base_salary).toLocaleString('id-ID')}${j.maximum_salary ? ` - ${Number(j.maximum_salary).toLocaleString('id-ID')}` : ''}`
-          : '';
+  const workExpParam =
+    experiencePref === 'fresh_grad'
+      ? '&work_experience=100,200'
+      : experiencePref === '1-2'
+      ? '&work_experience=100,200'
+      : experiencePref === '3-5'
+      ? '&work_experience=200,300'
+      : experiencePref === '5+'
+      ? '&work_experience=300,400,500'
+      : '';
 
-        results.push({
-          external_id: extId,
-          source: 'kalibrr',
-          title: j.name || '',
-          company: j.company_name || 'Company',
-          company_domain: guessCompanyDomain(j.company_name || ''),
-          company_logo: j.company_info?.logo_small || '',
-          location: `${city}, Indonesia`,
-          country: 'Indonesia',
-          work_type: j.is_work_from_home ? 'remote' : j.is_hybrid ? 'hybrid' : 'full-time',
-          salary,
-          url: jobUrl,
-          description: desc,
-          tags: [j.function || kw, 'Indonesia', 'Kalibrr'].filter(Boolean),
-          posted_at: (j.activation_date || j.created_at || '').slice(0, 10),
-        });
+  await Promise.all(
+    searchTerms.slice(0, 6).map(async (kw) => {
+      try {
+        const url = `https://www.kalibrr.com/kjs/job_board/search?limit=12&offset=0&text=${encodeURIComponent(kw)}&country=Indonesia${workExpParam}`;
+        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': BROWSER_UA } });
+        if (!res.ok) return;
+        const data = await res.json();
+        for (const j of data.jobs || []) {
+          const extId = `kalibrr:${j.id}`;
+          if (seen.has(extId)) continue;
+          seen.add(extId);
+          const city = j.google_location?.address_components?.city || 'Indonesia';
+          const desc = stripHtml(`${j.description || ''}\n\nKualifikasi:\n${j.qualifications || ''}`).slice(0, 6000);
+          const companySlug = j.company?.code || '';
+          const jobUrl = j.apply_redirect_url || (companySlug && j.slug ? `https://www.kalibrr.com/c/${companySlug}/jobs/${j.id}/${j.slug}` : 'https://www.kalibrr.com');
+          const salary = j.salary_shown && j.base_salary
+            ? `${j.salary_currency || 'IDR'} ${Number(j.base_salary).toLocaleString('id-ID')}${j.maximum_salary ? ` - ${Number(j.maximum_salary).toLocaleString('id-ID')}` : ''}`
+            : '';
+
+          const kalExp = mapKalibrrExperience(j);
+          const exp = detectExperienceFromSite(j.name || '', desc, kalExp.level, kalExp.label);
+
+          results.push({
+            external_id: extId,
+            source: 'kalibrr',
+            title: j.name || '',
+            company: j.company_name || 'Company',
+            company_domain: guessCompanyDomain(j.company_name || ''),
+            company_logo: j.company_info?.logo_small || '',
+            location: `${city}, Indonesia`,
+            country: 'Indonesia',
+            work_type: /intern|magang/i.test(j.name || '') ? 'intern' : j.is_work_from_home ? 'remote' : j.is_hybrid ? 'hybrid' : 'full-time',
+            experience_level: exp.level,
+            experience_label: exp.label,
+            salary,
+            url: jobUrl,
+            description: desc,
+            tags: [j.function || kw, 'Indonesia', 'Kalibrr'].filter(Boolean),
+            posted_at: (j.activation_date || j.created_at || '').slice(0, 10),
+          });
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
-  }
-  return results.slice(0, 20);
+    })
+  );
+  return results.slice(0, 45);
 }
 
 /**
@@ -400,6 +498,17 @@ export async function searchSmartRecruitersGlobal(expandedTerms = [], locations 
           const companyId = item.company?.identifier || '';
           const locObj = item.location || {};
           const locStr = [locObj.city, locObj.region, locObj.country?.toUpperCase()].filter(Boolean).join(', ') || 'Global';
+          const srExpLabel = item.experienceLevel?.label || '';
+          const srExpMap = /intern|entry/i.test(srExpLabel)
+            ? 'fresh_grad'
+            : /associate/i.test(srExpLabel)
+            ? 'junior'
+            : /mid/i.test(srExpLabel)
+            ? 'mid'
+            : /senior|executive|director/i.test(srExpLabel)
+            ? 'senior'
+            : '';
+          const exp = detectExperienceFromSite(item.name || '', srExpLabel, srExpMap, srExpLabel ? `${srExpLabel} (SmartRecruiters)` : '');
           results.push({
             external_id: extId,
             source: 'smartrecruiters',
@@ -410,6 +519,8 @@ export async function searchSmartRecruitersGlobal(expandedTerms = [], locations 
             location: locStr,
             country: detectCountryTag(`${locStr} ${locObj.country || ''}`),
             work_type: locObj.remote ? 'remote' : (item.typeOfEmployment?.label || 'Full-time'),
+            experience_level: exp.level,
+            experience_label: exp.label,
             salary: '',
             url: companyId ? `https://jobs.smartrecruiters.com/${companyId}/${item.id}` : `https://jobs.smartrecruiters.com`,
             description: `${item.name} di ${companyName} (${locStr}). Departemen: ${item.department?.label || 'Operations / Engineering'}. Dipublikasikan langsung melalui portal ATS resmi SmartRecruiters perusahaan.`,
@@ -1003,9 +1114,403 @@ export async function searchJooble(expandedTerms = [], locations = []) {
   return results;
 }
 
-export async function fetchAllEnabledJobSources({ roles = [], locations = [], enabledSources = [] }) {
-  const rawInput = (roles.length ? roles : ['Geophysicist']).join(', ');
+/**
+ * 1. MagangHub Kemnaker RI (https://maganghub.kemnaker.go.id) — 100% GRATIS!
+ * Official Indonesian National Internship Portal (Fresh Graduate / Diploma / Sarjana).
+ */
+export async function searchMagangHubKemnaker(searchTerms = [], locations = []) {
+  const locText = locations.join(' ').toLowerCase();
+  if (locations.length > 0 && !/indonesia|jakarta|bandung|surabaya|balikpapan|morowali|papua|yogyakarta|bali|semarang|medan|tangerang|bekasi|bogor|depok|worldwide|remote/i.test(locText)) {
+    return [];
+  }
+
+  const results = [];
+  const seen = new Set();
+  const probeTerms = searchTerms.slice(0, 6);
+
+  await Promise.all(
+    probeTerms.map(async (kw) => {
+      try {
+        const url = `https://maganghub.kemnaker.go.id/magang-nasional/lowongan?keyword=${encodeURIComponent(kw)}`;
+        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': BROWSER_UA } }, 10000);
+        if (!res.ok) return;
+        const html = await res.text();
+        const $ = cheerio.load(html);
+
+        $('a[href*="/magang-nasional/lowongan/"]').each((_, el) => {
+          const href = $(el).attr('href') || '';
+          if (!href || href === '/magang-nasional/lowongan' || seen.has(href)) return;
+
+          const card = $(el).find('.mh-lowongan-card');
+          const scope = card.length ? card : $(el);
+          const title = scope.find('h3').first().text().replace(/\s+/g, ' ').trim();
+          if (!title || title.length < 3) return;
+
+          seen.add(href);
+          const pTags = scope.find('p').map((__, p) => $(p).text().replace(/\s+/g, ' ').trim()).get().filter(Boolean);
+          const company = pTags[0] || 'Penyelenggara MagangHub Kemnaker';
+          const majors = pTags[1] && !/hari libur/i.test(pTags[1]) ? pTags[1] : '';
+
+          const spans = scope.find('span').map((__, s) => $(s).text().replace(/\s+/g, ' ').trim()).get().filter(Boolean);
+          const cityRaw = spans.find((s) => /kab\.|kota|jakarta|bandung|surabaya|sleman|bogor|bekasi|tangerang|semarang|medan|bali|makassar|yogyakarta|depok|malang|sidoarjo|gresik|batam/i.test(s)) || spans[0] || 'Indonesia';
+          const eduRaw = spans.find((s) => /sarjana|diploma|smk|sma|d3|d4|s1/i.test(s)) || 'Diploma / Sarjana';
+          const quotaText = scope.text().match(/Kuota:\s*\d+/i)?.[0] || '';
+          const pelamarText = scope.text().match(/Pelamar:\s*\d+/i)?.[0] || '';
+          const peluangText = spans.find((s) => /peluang/i.test(s)) || '';
+          const logo = scope.find('img').first().attr('src') || '';
+
+          const fullUrl = href.startsWith('http') ? href : `https://maganghub.kemnaker.go.id${href}`;
+          const descParts = [
+            `Program Pemagangan Nasional resmi Kemnaker RI (MagangHub) di ${company} (${cityRaw}).`,
+            majors ? `Jurusan terkait: ${majors}.` : '',
+            `Jenjang pendidikan: ${eduRaw}.`,
+            [quotaText, pelamarText, peluangText].filter(Boolean).join(' • '),
+          ].filter(Boolean);
+
+          results.push({
+            external_id: `maganghub:${href.split('/').pop() || title.toLowerCase().slice(0, 60)}`,
+            source: 'maganghub',
+            title,
+            company,
+            company_domain: guessCompanyDomain(company),
+            company_logo: logo,
+            location: `${cityRaw}, Indonesia`,
+            country: 'Indonesia',
+            work_type: 'intern',
+            experience_level: 'fresh_grad',
+            experience_label: 'Magang / Fresh Grad (MagangHub)',
+            salary: 'Uang Saku Magang Nasional Kemnaker',
+            url: fullUrl,
+            description: descParts.join('\n'),
+            tags: [kw, 'MagangHub Kemnaker', eduRaw, 'Indonesia'].filter(Boolean),
+            posted_at: new Date().toISOString().slice(0, 10),
+          });
+        });
+      } catch {
+        // ignore
+      }
+    })
+  );
+
+  return results.slice(0, 45);
+}
+
+/**
+ * 2. KarirHub Kemnaker RI (https://api.kemnaker.go.id/karirhub/catalogue/v1/industrial-vacancies) — 100% GRATIS!
+ * Official Indonesian Ministry of Manpower job catalog (18,000+ active jobs across Kemnaker, KitaLulus, TopLoker).
+ */
+export async function searchKarirHubKemnaker(searchTerms = [], locations = []) {
+  const locText = locations.join(' ').toLowerCase();
+  if (locations.length > 0 && !/indonesia|jakarta|bandung|surabaya|balikpapan|morowali|papua|yogyakarta|bali|semarang|medan|tangerang|bekasi|bogor|depok|worldwide|remote/i.test(locText)) {
+    return [];
+  }
+
+  const results = [];
+  const seen = new Set();
+
+  await Promise.all(
+    searchTerms.slice(0, 6).map(async (kw) => {
+      try {
+        const url = `https://api.kemnaker.go.id/karirhub/catalogue/v1/industrial-vacancies?limit=12&page=1&keyword=${encodeURIComponent(kw)}`;
+        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': BROWSER_UA } }, 10000);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        for (const item of data.data || []) {
+          const extId = `karirhub:${item.id}`;
+          if (seen.has(extId)) continue;
+          seen.add(extId);
+
+          const title = String(item.title || '').trim();
+          const company = String(item.company_name || 'Perusahaan (KarirHub)').trim();
+          if (!title) continue;
+
+          const city = String(item.city_name || 'Indonesia').replace(/\bKOTA ADM\.\s*/i, '').trim();
+          const minSal = Number(item.min_salary_amount || 0);
+          const maxSal = Number(item.max_salary_amount || 0);
+          const salary = minSal > 0
+            ? `Rp ${minSal.toLocaleString('id-ID')}${maxSal > minSal ? ` - Rp ${maxSal.toLocaleString('id-ID')}` : ''} / bulan`
+            : '';
+          const skills = Array.isArray(item.skills) ? item.skills.filter(Boolean) : [];
+          const jobUrl = item.platform_link || `https://karirhub.kemnaker.go.id/vacancies/${item.id}`;
+          const sourcePlatform = item.platform_name || 'KarirHub Kemnaker';
+          const desc = [
+            `Lowongan resmi terdaftar di KarirHub Kemnaker RI (${sourcePlatform}) — ${title} di ${company} (${city}).`,
+            item.industry_name ? `Industri: ${item.industry_name}.` : '',
+            item.job_function_name ? `Fungsi: ${item.job_function_name}.` : '',
+            skills.length ? `Keahlian dibutuhkan: ${skills.join(', ')}.` : '',
+            item.quota ? `Kuota: ${item.quota} • Pelamar: ${item.total_applicants || 0}.` : '',
+          ].filter(Boolean).join('\n');
+
+          const exp = detectExperienceFromSite(title, desc);
+
+          results.push({
+            external_id: extId,
+            source: 'karirhub',
+            title,
+            company,
+            company_domain: guessCompanyDomain(company),
+            company_logo: item.company_logo_uri || '',
+            location: `${city}, Indonesia`,
+            country: 'Indonesia',
+            work_type: item.job_type_name || 'Full-time',
+            experience_level: exp.level,
+            experience_label: exp.label,
+            salary,
+            url: jobUrl,
+            description: desc,
+            tags: [kw, sourcePlatform, ...skills.slice(0, 3), 'Indonesia'].filter(Boolean),
+            posted_at: item.published_at ? new Date(Number(item.published_at) * 1000).toISOString().slice(0, 10) : (item.created_at || '').slice(0, 10),
+          });
+        }
+      } catch {
+        // ignore
+      }
+    })
+  );
+
+  return results.slice(0, 45);
+}
+
+/**
+ * 3. Dealls Indonesia (https://api.sejutacita.id/v1/explore-job/job) — 100% GRATIS!
+ * Major Indonesian youth, fresh graduate, internship, management, finance, marketing & corporate job portal.
+ */
+export async function searchDeallsIndonesia(searchTerms = [], locations = [], experiencePref = 'any') {
+  const locText = locations.join(' ').toLowerCase();
+  if (locations.length > 0 && !/indonesia|jakarta|bandung|surabaya|balikpapan|morowali|papua|yogyakarta|bali|semarang|medan|tangerang|bekasi|bogor|depok|worldwide|remote/i.test(locText)) {
+    return [];
+  }
+
+  const results = [];
+  const seen = new Set();
+  const queries = searchTerms.slice(0, 6).map((kw) => ({ kw, internOnly: false }));
+
+  // When user targets fresh_grad, also run dedicated Dealls internship queries!
+  if (experiencePref === 'fresh_grad') {
+    for (const kw of searchTerms.slice(0, 3)) {
+      queries.push({ kw, internOnly: true });
+    }
+  }
+
+  await Promise.all(
+    queries.map(async ({ kw, internOnly }) => {
+      try {
+        const extra = internOnly ? '&employmentTypes=internship' : '';
+        const url = `https://api.sejutacita.id/v1/explore-job/job?page=1&sortParam=mostRelevant&search=${encodeURIComponent(kw)}&country=ID${extra}`;
+        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': BROWSER_UA } }, 9500);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        for (const doc of (data.data?.docs || []).slice(0, 10)) {
+          const extId = `dealls:${doc.id}`;
+          if (seen.has(extId)) continue;
+          seen.add(extId);
+
+          const title = String(doc.role || '').trim();
+          const company = String(doc.company?.name || 'Perusahaan (Dealls)').trim();
+          if (!title) continue;
+
+          const city = doc.city?.name || 'Indonesia';
+          const country = doc.country?.name || 'Indonesia';
+          const empTypes = Array.isArray(doc.employmentTypes) ? doc.employmentTypes : [];
+          const isIntern = internOnly || empTypes.includes('internship') || /intern|magang/i.test(title);
+          const wp = String(doc.workplaceType || '').toLowerCase();
+          const workType = isIntern ? 'intern' : wp === 'remote' ? 'remote' : wp === 'hybrid' ? 'hybrid' : 'full-time';
+
+          const salRange = doc.salaryRange;
+          const salary = salRange?.start
+            ? `Rp ${Number(salRange.start).toLocaleString('id-ID')}${salRange.end ? ` - Rp ${Number(salRange.end).toLocaleString('id-ID')}` : ''} / bulan`
+            : '';
+
+          const skills = Array.isArray(doc.skills) ? doc.skills.map((s) => s.name).filter(Boolean) : [];
+          const compSlug = doc.company?.slug || '';
+          const jobUrl = doc.externalPlatformApplyUrl || (doc.slug && compSlug ? `https://dealls.com/loker/${doc.slug}~${compSlug}` : `https://dealls.com/loker/${doc.slug || ''}`);
+
+          const desc = [
+            `Lowongan aktif di ${company} (${city}, ${country}) melalui Dealls Indonesia.`,
+            empTypes.length ? `Tipe: ${empTypes.join(', ')} (${doc.workplaceType || 'onSite'}).` : '',
+            skills.length ? `Skill dicari: ${skills.join(', ')}.` : '',
+            doc.candidatePreference?.minimumGpa ? `Min. IPK: ${doc.candidatePreference.minimumGpa}.` : '',
+          ].filter(Boolean).join('\n');
+
+          const siteLevel = isIntern ? 'fresh_grad' : '';
+          const siteLabel = isIntern ? 'Magang / Intern (Dealls)' : '';
+          const exp = detectExperienceFromSite(title, desc, siteLevel, siteLabel);
+
+          results.push({
+            external_id: extId,
+            source: 'dealls',
+            title,
+            company,
+            company_domain: guessCompanyDomain(company),
+            company_logo: doc.company?.logoUrl || '',
+            location: `${city}, ${country}`,
+            country: detectCountryTag(`${city} ${country}`),
+            work_type: workType,
+            experience_level: exp.level,
+            experience_label: exp.label,
+            salary,
+            url: jobUrl,
+            description: desc,
+            tags: [kw, ...skills.slice(0, 3), 'Dealls', 'Indonesia'].filter(Boolean),
+            posted_at: (doc.publishedAt || doc.createdAt || '').slice(0, 10),
+          });
+        }
+      } catch {
+        // ignore
+      }
+    })
+  );
+
+  return results.slice(0, 50);
+}
+
+const TELEGRAM_LOKER_CHANNELS = [
+  { handle: 'disnakerja', label: 'Telegram @disnakerja' },
+  { handle: 'openkerja', label: 'Telegram @openkerja' },
+  { handle: 'goletskerja', label: 'Telegram @goletskerja' },
+  { handle: 'madingloker', label: 'Telegram @madingloker' },
+  { handle: 'lokerupdateindonesia', label: 'Telegram @lokerupdateindonesia' },
+  { handle: 'infolokerteknik', label: 'Telegram @infolokerteknik' },
+];
+
+function parseTelegramJobPost(text, postUrl, postDate, channelLabel, externalLinks, matchedTerm) {
+  const cleanText = String(text || '').replace(/\r/g, '\n').replace(/[ \t]+/g, ' ').trim();
+  if (cleanText.length < 45) return null;
+
+  // Skip webinar / paid training / promo posts that aren't real job/internship vacancies
+  if (/^\s*\[?\s*(?:pelatihan|webinar|bootcamp|kursus|kelas|promo|diskon|workshop)\b/i.test(cleanText)) {
+    return null;
+  }
+  if (!/lowongan|loker|hiring|posisi|rekrutmen|karir|karier|magang|intern|trainee|dibutuhkan|buka\s+lowongan|open\s+recruitment|kualifikasi|fresh\s*grad/i.test(cleanText)) {
+    return null;
+  }
+
+  const lines = cleanText.split('\n').map((l) => l.trim()).filter(Boolean);
+  const firstLine = (lines[0] || '').replace(/^[^\p{L}\p{N}]+/gu, '').trim();
+
+  // Extract company name (PT / CV / Bank / Group / Tbk)
+  const ptMatch = cleanText.match(/\b((?:PT|CV|Bank|Perum|BUMN|Yayasan)\s+[A-Z][A-Za-z0-9&.,'()\- ]{2,48}?(?:\s+(?:Tbk|Persero|Indonesia|Group|International|Nusantara|Sejahtera|Mandiri|Jaya|Abadi|Sentosa|Karya|Energi))?)(?=[,\n!.()–-]|(?:\s+(?:membuka|sedang|kembali|adalah|merupakan|untuk|posisi|lokasi|is\s+looking|is\s+hiring|is\s+seeking|are\s+hiring|are\s+looking|now\s+hiring|currently\s+looking|invites|needs)))/i);
+  const company = ptMatch ? ptMatch[1].trim() : channelLabel;
+
+  // Extract best position title
+  const posMatch = cleanText.match(/(?:posisi(?:\s+yang\s+dibuka)?|jabatan|role|lowongan)\s*[:\-]\s*([^\n]{3,90})/i);
+  let title = posMatch ? posMatch[1].replace(/^[\d.)•📌🔹\-\s]+/, '').trim() : firstLine.slice(0, 95);
+  if (!title || title.length < 4) title = `Lowongan ${matchedTerm} (${company})`;
+
+  // Extract location
+  const locMatch = cleanText.match(/(?:lokasi|penempatan|domisili|area)\s*[:\-]\s*([^\n]{3,65})/i);
+  const location = locMatch ? locMatch[1].trim() : 'Indonesia';
+
+  const emails = extractEmailsFromText(cleanText);
+  const applyLink = externalLinks.find((u) => !/t\.me\/|telegram\.me/i.test(u)) || postUrl;
+  const exp = detectExperienceFromSite(title, cleanText);
+
+  return {
+    external_id: `telegram:${postUrl.replace(/^https?:\/\/t\.me\//i, '')}`,
+    source: 'telegram_loker',
+    title: title.slice(0, 120),
+    company: company.slice(0, 80),
+    company_domain: emails[0] ? emails[0].split('@')[1] : guessCompanyDomain(company),
+    company_logo: '',
+    location: /indonesia/i.test(location) ? location : `${location}, Indonesia`,
+    country: detectCountryTag(`${location} Indonesia`),
+    work_type: /magang|intern/i.test(`${title} ${cleanText.slice(0, 300)}`) ? 'intern' : /remote|wfh/i.test(cleanText) ? 'remote' : 'full-time',
+    experience_level: exp.level,
+    experience_label: exp.label,
+    salary: '',
+    url: applyLink || postUrl,
+    description: `${cleanText.slice(0, 4500)}\n\nSumber Sosmed: ${channelLabel} (${postUrl})`,
+    tags: [matchedTerm, channelLabel, 'Sosmed Telegram', 'Indonesia'].filter(Boolean),
+    posted_at: (postDate || '').slice(0, 10),
+    hr_email: emails[0] || '',
+    hr_email_confidence: emails[0] ? 'verified_jd' : 'none',
+    hr_candidates: emails.map((email) => ({
+      email,
+      source: `Tertulis di Post ${channelLabel}`,
+      confidence: 'verified_jd',
+      mxValid: true,
+    })),
+  };
+}
+
+/**
+ * 4. Sosmed Telegram Public Loker Channels (https://t.me/s/<channel>?q=<keyword>) — 100% GRATIS!
+ * Searches 6 daily-updated Indonesian job & internship channels using Telegram's native public web search!
+ */
+export async function searchTelegramLoker(searchTerms = [], locations = []) {
+  const locText = locations.join(' ').toLowerCase();
+  if (locations.length > 0 && !/indonesia|jakarta|bandung|surabaya|balikpapan|morowali|papua|yogyakarta|bali|semarang|medan|tangerang|bekasi|bogor|depok|worldwide|remote/i.test(locText)) {
+    return [];
+  }
+
+  const results = [];
+  const seen = new Set();
+  const terms = searchTerms.slice(0, 4);
+
+  // Pair channels with top search terms so we get diverse hits fast without hammering Telegram
+  const requests = [];
+  for (let i = 0; i < TELEGRAM_LOKER_CHANNELS.length; i++) {
+    const ch = TELEGRAM_LOKER_CHANNELS[i];
+    const primaryTerm = terms[i % Math.max(1, terms.length)] || 'lowongan';
+    requests.push({ ch, kw: primaryTerm });
+    if (terms.length > 1 && i < 3) {
+      const secondaryTerm = terms[(i + 1) % terms.length];
+      if (secondaryTerm && secondaryTerm !== primaryTerm) {
+        requests.push({ ch, kw: secondaryTerm });
+      }
+    }
+  }
+
+  await Promise.all(
+    requests.map(async ({ ch, kw }) => {
+      try {
+        const url = `https://t.me/s/${ch.handle}?q=${encodeURIComponent(kw)}`;
+        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': BROWSER_UA } }, 9000);
+        if (!res.ok) return;
+        const html = await res.text();
+        const $ = cheerio.load(html);
+
+        const msgNodes = $('.tgme_widget_message').toArray().reverse().slice(0, 8);
+        for (const node of msgNodes) {
+          const msg = $(node);
+          const postUrl = msg.find('a.tgme_widget_message_date').attr('href') || '';
+          if (!postUrl || seen.has(postUrl)) continue;
+          const postDate = msg.find('time').attr('datetime') || '';
+          // Preserve line breaks from <br>
+          const textBox = msg.find('.tgme_widget_message_text');
+          textBox.find('br').replaceWith('\n');
+          const text = textBox.text().trim();
+          const links = textBox.find('a[href]').map((__, a) => $(a).attr('href')).get().filter((u) => /^https?:\/\//i.test(u));
+
+          const parsed = parseTelegramJobPost(text, postUrl, postDate, ch.label, links, kw);
+          if (parsed) {
+            seen.add(postUrl);
+            results.push(parsed);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    })
+  );
+
+  return results.slice(0, 40);
+}
+
+export async function fetchAllEnabledJobSources({
+  roles = [],
+  locations = [],
+  enabledSources = [],
+  experiencePref = 'any',
+}) {
+  const rawInput = (roles.length ? roles : ['Management']).join(', ');
+  // Clean typo-corrected individual user terms (e.g. "management, finance, commercial, project management, business development")
+  const distinctUserTerms = extractUserSearchTerms(rawInput);
   const expandedTerms = await expandSearchTermsSmart(rawInput);
+  // Primary probe terms put ALL distinct user roles first so nothing is truncated!
+  const probeTerms = [...new Set([...distinctUserTerms, ...expandedTerms])];
 
   const { countries: requestedCountries, wantsGlobalRemote } = extractRequestedCountries(locations);
   const wantsWestOrRemote =
@@ -1015,33 +1520,42 @@ export async function fetchAllEnabledJobSources({ roles = [], locations = [], en
   const active = new Set(
     enabledSources.length
       ? enabledSources
-      : ['linkedin', 'jobstreet', 'kalibrr', 'smartrecruiters', 'corporate_portals', 'remotive', 'remoteok', 'jobicy', 'himalayas', 'arbeitnow']
+      : ['maganghub', 'karirhub', 'dealls', 'telegram_loker', 'linkedin', 'jobstreet', 'kalibrr', 'smartrecruiters', 'corporate_portals', 'remotive', 'remoteok', 'jobicy', 'himalayas', 'arbeitnow']
   );
 
+  // Always keep core 100% FREE Indonesian & global sources ready
+  active.add('maganghub');
+  active.add('karirhub');
+  active.add('dealls');
+  active.add('telegram_loker');
   active.add('jobstreet');
   active.add('kalibrr');
   active.add('smartrecruiters');
   active.add('corporate_portals');
 
   const tasks = [];
-  if (active.has('linkedin')) tasks.push({ name: 'linkedin', promise: searchLinkedInPublic(expandedTerms, locations) });
-  if (active.has('jobstreet')) tasks.push({ name: 'jobstreet', promise: searchJobStreetRegional(expandedTerms, locations) });
-  if (active.has('kalibrr')) tasks.push({ name: 'kalibrr', promise: searchKalibrr(expandedTerms, locations) });
-  if (active.has('smartrecruiters')) tasks.push({ name: 'smartrecruiters', promise: searchSmartRecruitersGlobal(expandedTerms, locations) });
-  if (active.has('corporate_portals')) tasks.push({ name: 'corporate_portals', promise: searchCorporatePortals(expandedTerms, locations) });
+  if (active.has('maganghub')) tasks.push({ name: 'maganghub', promise: searchMagangHubKemnaker(probeTerms, locations) });
+  if (active.has('karirhub')) tasks.push({ name: 'karirhub', promise: searchKarirHubKemnaker(probeTerms, locations) });
+  if (active.has('dealls')) tasks.push({ name: 'dealls', promise: searchDeallsIndonesia(probeTerms, locations, experiencePref) });
+  if (active.has('telegram_loker')) tasks.push({ name: 'telegram_loker', promise: searchTelegramLoker(probeTerms, locations) });
+  if (active.has('linkedin')) tasks.push({ name: 'linkedin', promise: searchLinkedInPublic(probeTerms, locations, experiencePref) });
+  if (active.has('jobstreet')) tasks.push({ name: 'jobstreet', promise: searchJobStreetRegional(probeTerms, locations, experiencePref) });
+  if (active.has('kalibrr')) tasks.push({ name: 'kalibrr', promise: searchKalibrr(probeTerms, locations, experiencePref) });
+  if (active.has('smartrecruiters')) tasks.push({ name: 'smartrecruiters', promise: searchSmartRecruitersGlobal(probeTerms, locations) });
+  if (active.has('corporate_portals')) tasks.push({ name: 'corporate_portals', promise: searchCorporatePortals(probeTerms, locations) });
 
   // Only query US/European remote boards when user explicitly selects Remote Worldwide or US/Europe!
   if (wantsWestOrRemote) {
-    if (active.has('remoteok')) tasks.push({ name: 'remoteok', promise: searchRemoteOk(expandedTerms) });
-    if (active.has('remotive')) tasks.push({ name: 'remotive', promise: searchRemotive(expandedTerms) });
-    if (active.has('jobicy')) tasks.push({ name: 'jobicy', promise: searchJobicy(expandedTerms) });
-    if (active.has('himalayas')) tasks.push({ name: 'himalayas', promise: searchHimalayas(expandedTerms) });
-    if (active.has('arbeitnow')) tasks.push({ name: 'arbeitnow', promise: searchArbeitnow(expandedTerms) });
+    if (active.has('remoteok')) tasks.push({ name: 'remoteok', promise: searchRemoteOk(probeTerms) });
+    if (active.has('remotive')) tasks.push({ name: 'remotive', promise: searchRemotive(probeTerms) });
+    if (active.has('jobicy')) tasks.push({ name: 'jobicy', promise: searchJobicy(probeTerms) });
+    if (active.has('himalayas')) tasks.push({ name: 'himalayas', promise: searchHimalayas(probeTerms) });
+    if (active.has('arbeitnow')) tasks.push({ name: 'arbeitnow', promise: searchArbeitnow(probeTerms) });
   }
 
-  if (active.has('serpapi') && getSetting('serpapi_key')) tasks.push({ name: 'serpapi', promise: searchSerpApiGoogleJobs(expandedTerms, locations) });
-  if (active.has('jsearch') && getSetting('rapidapi_jsearch_key')) tasks.push({ name: 'jsearch', promise: searchRapidApiJSearch(expandedTerms, locations) });
-  if (active.has('jooble') && getSetting('jooble_api_key')) tasks.push({ name: 'jooble', promise: searchJooble(expandedTerms, locations) });
+  if (active.has('serpapi') && getSetting('serpapi_key')) tasks.push({ name: 'serpapi', promise: searchSerpApiGoogleJobs(probeTerms, locations) });
+  if (active.has('jsearch') && getSetting('rapidapi_jsearch_key')) tasks.push({ name: 'jsearch', promise: searchRapidApiJSearch(probeTerms, locations) });
+  if (active.has('jooble') && getSetting('jooble_api_key')) tasks.push({ name: 'jooble', promise: searchJooble(probeTerms, locations) });
 
   const settled = await Promise.allSettled(tasks.map((t) => t.promise));
   const rawJobs = [];
@@ -1075,7 +1589,7 @@ export async function fetchAllEnabledJobSources({ roles = [], locations = [], en
     return job;
   });
 
-  return { jobs: enrichedJobs, sourceSummary, expandedTerms, requestedCountries };
+  return { jobs: enrichedJobs, sourceSummary, expandedTerms: probeTerms, requestedCountries };
 }
 
 export async function parseJobFromUrl(url) {

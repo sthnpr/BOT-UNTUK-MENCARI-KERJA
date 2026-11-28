@@ -115,19 +115,99 @@ const DOMAIN_SYNONYMS = [
     terms: ['UI/UX Designer', 'Product Designer', 'Graphic Designer'],
   },
   {
-    triggers: ['sales', 'penjualan', 'business development', 'account executive', 'b2b'],
-    terms: ['Business Development', 'Account Executive', 'Sales Manager', 'B2B Sales'],
+    triggers: ['sales', 'penjualan', 'business development', 'account executive', 'b2b', 'partnership'],
+    terms: ['Business Development', 'Account Executive', 'Sales', 'Partnership', 'Commercial'],
+  },
+  {
+    triggers: ['management', 'manajemen', 'management trainee', 'mt', 'general affairs', 'operations'],
+    terms: ['Management', 'Management Trainee', 'Operations', 'Business Analyst', 'Manajemen'],
+  },
+  {
+    triggers: ['project management', 'project manager', 'pmo', 'project coordinator', 'manajemen proyek', 'proyek'],
+    terms: ['Project Management', 'Project Coordinator', 'Project Manager', 'PMO', 'Project Officer'],
+  },
+  {
+    triggers: ['commercial', 'komersial', 'business analyst', 'strategy', 'strategi', 'corporate planning'],
+    terms: ['Commercial', 'Commercial Analyst', 'Business Development', 'Strategy', 'Komersial'],
+  },
+  {
+    triggers: ['magang', 'intern', 'internship', 'fresh graduate', 'fresh grad'],
+    terms: ['Intern', 'Internship', 'Magang', 'Management Trainee', 'Fresh Graduate'],
   },
 ];
 
+const COMMON_TYPOS = [
+  [/\bcomercial\b/gi, 'commercial'],
+  [/\bcommerical\b/gi, 'commercial'],
+  [/\bcommersial\b/gi, 'commercial'],
+  [/\bbussines\b/gi, 'business'],
+  [/\bbussiness\b/gi, 'business'],
+  [/\bbusines\b/gi, 'business'],
+  [/\bbisness\b/gi, 'business'],
+  [/\bmanagment\b/gi, 'management'],
+  [/\bmanagemnt\b/gi, 'management'],
+  [/\bmanajement\b/gi, 'management'],
+  [/\bmarkting\b/gi, 'marketing'],
+  [/\bmarketting\b/gi, 'marketing'],
+  [/\bfinace\b/gi, 'finance'],
+  [/\bfinanse\b/gi, 'finance'],
+  [/\bfinancials\b/gi, 'finance'],
+  [/\bdevelopement\b/gi, 'development'],
+  [/\bdeveloment\b/gi, 'development'],
+  [/\bdevlopment\b/gi, 'development'],
+  [/\bprojek\b/gi, 'project'],
+  [/\bproject\s+managment\b/gi, 'project management'],
+  [/\bgeofiska\b/gi, 'geofisika'],
+  [/\bgeophisics\b/gi, 'geophysics'],
+  [/\baccouting\b/gi, 'accounting'],
+  [/\bacounting\b/gi, 'accounting'],
+  [/\benginering\b/gi, 'engineering'],
+  [/\bengineeering\b/gi, 'engineering'],
+  [/\banalist\b/gi, 'analyst'],
+  [/\bopertions\b/gi, 'operations'],
+  [/\boperasional\b/gi, 'operations'],
+];
+
+export function normalizeQueryTypos(str = '') {
+  let out = String(str || '').trim();
+  for (const [pattern, replacement] of COMMON_TYPOS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Extracts clean, typo-corrected individual search terms from a comma/semicolon-separated input.
+ * Example: "management, finance, comercial, bussines development"
+ *       -> ["management", "finance", "commercial", "business development"]
+ */
+export function extractUserSearchTerms(rawQuery = '') {
+  const input = String(rawQuery || '').trim();
+  if (!input) return [];
+  const parts = input
+    .split(/[,;\n/]+/)
+    .map((p) => normalizeQueryTypos(p))
+    .filter((p) => p.length >= 2);
+  const seen = new Set();
+  const out = [];
+  for (const p of parts) {
+    const key = p.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
 /**
  * Synchronously expand a raw Indonesian or English query into smart bilingual search terms.
+ * Never includes the raw multi-comma joined string as a single broken keyword.
  */
 export function expandSearchTerms(rawQuery = '') {
   const input = String(rawQuery || '').trim();
   if (!input) return [];
 
-  const lower = input.toLowerCase();
   const seenLower = new Set();
   const result = [];
   const push = (t) => {
@@ -139,31 +219,35 @@ export function expandSearchTerms(rawQuery = '') {
     result.push(clean);
   };
 
-  push(input);
+  const userParts = extractUserSearchTerms(input);
+  for (const part of userParts) {
+    push(part);
+  }
 
-  const parts = input.split(/[,;/]+/).map((p) => p.trim()).filter(Boolean);
-  for (const part of parts) push(part);
-
-  for (const group of DOMAIN_SYNONYMS) {
-    if (group.triggers.some((t) => lower.includes(t) || (t.includes(lower) && lower.length >= 4))) {
-      for (const term of group.terms) {
-        push(term);
+  // Expand each individual user part against curated ID <-> EN domain synonyms
+  for (const part of userParts) {
+    const lower = part.toLowerCase();
+    for (const group of DOMAIN_SYNONYMS) {
+      if (group.triggers.some((t) => lower === t || lower.includes(t) || (t.includes(lower) && lower.length >= 5))) {
+        for (const term of group.terms) {
+          push(term);
+        }
       }
+    }
+
+    if (/fisika$/i.test(lower)) {
+      const stem = lower.replace(/fisika$/i, '');
+      push(`${stem}physics`);
+      push(`${stem}physicist`);
+    }
+    if (/logi$/i.test(lower)) {
+      const stem = lower.replace(/logi$/i, '');
+      push(`${stem}logy`);
+      push(`${stem}logist`);
     }
   }
 
-  if (/fisika$/i.test(lower)) {
-    const stem = lower.replace(/fisika$/i, '');
-    push(`${stem}physics`);
-    push(`${stem}physicist`);
-  }
-  if (/logi$/i.test(lower)) {
-    const stem = lower.replace(/logi$/i, '');
-    push(`${stem}logy`);
-    push(`${stem}logist`);
-  }
-
-  return result.slice(0, 8);
+  return result.slice(0, Math.max(14, userParts.length * 2));
 }
 
 /**
@@ -229,7 +313,7 @@ export async function expandSearchTermsSmart(rawQuery = '') {
             merged.push(clean);
           }
         }
-        return merged.slice(0, 7);
+        return merged.slice(0, 12);
       }
     }
   } catch {
@@ -240,16 +324,20 @@ export async function expandSearchTermsSmart(rawQuery = '') {
 
 /**
  * Checks whether a job matches a search query using bilingual synonym expansion
- * focused on title, company, location, tags, and HR email for crisp relevance.
+ * focused on title, company, location, tags, description snippet, and HR email.
  */
 export function matchesSmartQuery(job, query = '') {
   const q = String(query || '').trim();
   if (!q) return true;
-  const primaryHay = `${job.title || ''} ${job.company || ''} ${job.location || ''} ${(job.tags || []).join(' ')} ${job.hr_email || ''}`.toLowerCase();
+  const primaryHay = `${job.title || ''} ${job.company || ''} ${job.location || ''} ${(job.tags || []).join(' ')} ${job.hr_email || ''} ${(job.description || '').slice(0, 400)}`.toLowerCase();
   const expanded = expandSearchTerms(q).map((t) => t.toLowerCase());
   return expanded.some((term) => {
     if (primaryHay.includes(term)) return true;
-    const stem = term.length >= 7 ? term.slice(0, Math.max(5, term.length - 3)) : term;
-    return stem.length >= 5 && primaryHay.includes(stem);
+    const words = term.split(/\s+/).filter((w) => w.length >= 4);
+    if (words.length >= 2 && words.every((w) => primaryHay.includes(w.slice(0, Math.max(4, w.length - 1))))) {
+      return true;
+    }
+    const stem = term.length >= 7 ? term.slice(0, Math.max(5, term.length - 2)) : term;
+    return stem.length >= 5 && !term.includes(' ') && primaryHay.includes(stem);
   });
 }

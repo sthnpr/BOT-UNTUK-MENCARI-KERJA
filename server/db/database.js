@@ -18,6 +18,10 @@ for (const dir of [DATA_DIR, WORKSPACES_DIR, UPLOADS_DIR, GENERATED_CVS_DIR]) {
 }
 
 export const DEFAULT_SOURCES = [
+  'maganghub',
+  'karirhub',
+  'dealls',
+  'telegram_loker',
   'linkedin',
   'jobstreet',
   'kalibrr',
@@ -109,7 +113,7 @@ function initWorkspaceSchema(conn) {
       weekly_days_json TEXT DEFAULT '[1,2,4,5]',
       custom_cron TEXT DEFAULT '0 9 * * 1,2,4,5',
       min_match_score INTEGER DEFAULT 60,
-      sources_json TEXT DEFAULT '["linkedin","jobstreet","kalibrr","smartrecruiters","corporate_portals","remotive","remoteok","jobicy","himalayas","arbeitnow"]',
+      sources_json TEXT DEFAULT '["maganghub","karirhub","dealls","telegram_loker","linkedin","jobstreet","kalibrr","smartrecruiters","corporate_portals","remotive","remoteok","jobicy","himalayas","arbeitnow"]',
       company_blacklist_json TEXT DEFAULT '[]',
       company_cooldown_days INTEGER DEFAULT 30,
       dry_run INTEGER DEFAULT 0,
@@ -132,7 +136,8 @@ function initWorkspaceSchema(conn) {
       country TEXT DEFAULT '',
       work_type TEXT DEFAULT '',
       salary TEXT DEFAULT '',
-      experience_level TEXT DEFAULT 'mid',
+      experience_level TEXT DEFAULT 'unspecified',
+      experience_label TEXT DEFAULT '',
       salary_monthly_idr INTEGER DEFAULT 0,
       url TEXT DEFAULT '',
       career_portal_url TEXT DEFAULT '',
@@ -203,7 +208,8 @@ function initWorkspaceSchema(conn) {
   ensureColumn(conn, 'jobs', 'country', "TEXT DEFAULT ''");
   ensureColumn(conn, 'jobs', 'career_portal_url', "TEXT DEFAULT ''");
   ensureColumn(conn, 'jobs', 'linkedin_hr_url', "TEXT DEFAULT ''");
-  ensureColumn(conn, 'jobs', 'experience_level', "TEXT DEFAULT 'mid'");
+  ensureColumn(conn, 'jobs', 'experience_level', "TEXT DEFAULT 'unspecified'");
+  ensureColumn(conn, 'jobs', 'experience_label', "TEXT DEFAULT ''");
   ensureColumn(conn, 'jobs', 'salary_monthly_idr', 'INTEGER DEFAULT 0');
 
   ensureColumn(conn, 'applications', 'use_original_pdf', 'INTEGER DEFAULT 0');
@@ -215,8 +221,9 @@ function initWorkspaceSchema(conn) {
   if (autoRow?.sources_json) {
     try {
       const existingSources = JSON.parse(autoRow.sources_json);
-      if (Array.isArray(existingSources) && !existingSources.includes('jobstreet')) {
-        const merged = [...new Set([...existingSources, 'jobstreet', 'kalibrr', 'smartrecruiters', 'corporate_portals', 'remoteok'])];
+      const mustHave = ['maganghub', 'karirhub', 'dealls', 'telegram_loker', 'jobstreet', 'kalibrr', 'smartrecruiters', 'corporate_portals', 'remoteok'];
+      if (Array.isArray(existingSources) && mustHave.some((s) => !existingSources.includes(s))) {
+        const merged = [...new Set([...mustHave, ...existingSources])];
         conn.prepare(`UPDATE automation_config SET sources_json = ? WHERE id = 1`).run(JSON.stringify(merged));
       }
     } catch {

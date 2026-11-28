@@ -5,7 +5,7 @@ import { discoverHrEmailsForJob, buildLinkedInHrSearchUrl } from '../services/hr
 import { upsertDiscoveredJobs } from '../services/scheduler.js';
 import {
   computeJobMatch,
-  detectExperienceLevel,
+  detectExperienceFromSite,
   parseMonthlySalaryIdr,
   extractEmailsFromText,
   guessCompanyDomain,
@@ -59,13 +59,17 @@ router.get('/', (req, res) => {
   let allFormatted = rows.map((r) => {
     const j = formatJobRow(r);
     const resolvedCountry = detectCountryTag(`${j.location || ''} ${j.country || ''}`);
-    const expLevel = j.experience_level || detectExperienceLevel(j.title, j.description);
+    // If an older DB row lacks experience_label (legacy 'mid' guess), re-detect honestly from site text!
+    const expInfo = j.experience_label
+      ? { level: j.experience_level || 'unspecified', label: j.experience_label }
+      : detectExperienceFromSite(j.title, j.description);
     const salaryMonthly = j.salary_monthly_idr || parseMonthlySalaryIdr(j.salary);
     const normWork = normalizeWorkType(j.work_type, j.title, j.location);
     return {
       ...j,
       country: resolvedCountry,
-      experience_level: expLevel,
+      experience_level: expInfo.level,
+      experience_label: expInfo.label,
       salary_monthly_idr: salaryMonthly,
       normalized_work_type: normWork,
       linkedin_hr_url: j.linkedin_hr_url || buildLinkedInHrSearchUrl(j.company, j.location),
@@ -75,7 +79,7 @@ router.get('/', (req, res) => {
     };
   });
 
-  // 1. Query text match first (bilingual ID <-> EN)
+  // 1. Query text match first (bilingual ID <-> EN with typo correction)
   const trimmedQuery = String(q || '').trim();
   const expandedTerms = trimmedQuery ? expandSearchTerms(trimmedQuery) : [];
   if (trimmedQuery) {
@@ -272,10 +276,16 @@ router.post('/search', async (req, res) => {
       'info'
     );
 
+    const experiencePref =
+      effectiveProfile.search_criteria?.mode === 'criteria'
+        ? (effectiveProfile.search_criteria?.years_experience || 'any')
+        : (effectiveProfile.experience_level || 'any');
+
     const { jobs, sourceSummary, expandedTerms, requestedCountries } = await fetchAllEnabledJobSources({
       roles,
       locations,
       enabledSources,
+      experiencePref,
     });
     const { added, updated } = upsertDiscoveredJobs(jobs, effectiveProfile);
 
@@ -378,10 +388,10 @@ router.post('/manual', async (req, res) => {
     const info = db.prepare(`
       INSERT INTO jobs (
         external_id, source, title, company, company_domain, location, country, work_type,
-        salary, experience_level, salary_monthly_idr,
+        salary, experience_level, experience_label, salary_monthly_idr,
         url, linkedin_hr_url, description, tags_json, posted_at, match_score, match_reasons_json,
         hr_email, hr_email_confidence, hr_candidates_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       jobObj.external_id,
       jobObj.source,
@@ -392,7 +402,8 @@ router.post('/manual', async (req, res) => {
       jobObj.country,
       jobObj.work_type,
       jobObj.salary,
-      match.experience_level || 'mid',
+      match.experience_level || 'unspecified',
+      match.experience_label || '',
       match.salary_monthly_idr || 0,
       jobObj.url,
       jobObj.linkedin_hr_url,

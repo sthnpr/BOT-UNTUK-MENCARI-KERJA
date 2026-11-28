@@ -98,32 +98,97 @@ export function extractEmailsFromText(text = '') {
   return [...unique];
 }
 
-export function detectExperienceLevel(title = '', description = '') {
+/**
+ * Detects experience requirement strictly from what the source site actually states:
+ * 1) Explicit metadata from the source site API (e.g. MagangHub, Kalibrr work_experience, LinkedIn f_E, Dealls)
+ * 2) Explicit years-of-experience text written in the job description / qualifications (Indonesian & English)
+ * 3) Explicit seniority keywords in the job title
+ * 4) If none is stated by the site, returns level='unspecified' instead of falsely guessing 'mid' (3-5 thn).
+ */
+export function detectExperienceFromSite(title = '', description = '', siteLevel = '', siteLabel = '') {
   const t = String(title || '').toLowerCase();
-  const d = String(description || '').toLowerCase().slice(0, 1500);
+  const d = String(description || '').toLowerCase().slice(0, 3500);
 
-  if (/\b(intern|internship|magang|student|werkstudent|trainee|management trainee|\bmt\b|graduate|fresh\s*grad|early\s*career|entry[\s-]level)\b/i.test(t)) {
-    return 'fresh_grad';
+  // 1. Explicit internship / fresh grad / MT in title always takes top priority
+  if (/\b(intern|internship|magang|student|werkstudent|trainee|management trainee|\bmt\b|\bodp\b|\bmdp\b|\bgdp\b|fresh\s*grad(?:uate)?|early\s*career|entry[\s-]level|lulusan\s*baru)\b/i.test(t)) {
+    return {
+      level: 'fresh_grad',
+      label: siteLabel || (/intern|magang/i.test(t) ? 'Magang / Intern (dari situs)' : 'Fresh Grad / MT (dari situs)'),
+    };
   }
-  if (/\b(director|vp|vice president|head of|chief|gm|general manager|superintendent|principal|manager)\b/i.test(t)) {
-    return 'manager';
+
+  // 2. Parse EXPLICIT years-of-experience requirement from description/qualifications (site text!)
+  // Check Indonesian & English patterns like "minimal 1 tahun", "min. 2-3 years", "0-1 tahun", "fresh graduate welcome"
+  const rangeMatch = d.match(/(?:min(?:imal|imum)?\.?|at\s+least|pengalaman(?:\s+kerja)?|experience(?:\s+of)?|berpengalaman)[^.\n]{0,35}?(\d{1,2})\s*(?:[-–]|s\/d|to|hingga|sampai)\s*(\d{1,2})\s*(?:years?|yrs?|tahun|thn)\b/i)
+    || d.match(/\b(\d{1,2})\s*(?:[-–]|s\/d|to)\s*(\d{1,2})\s*(?:years?|yrs?|tahun|thn)\s*(?:of\s+)?(?:experience|pengalaman|kerja)?\b/i);
+
+  if (rangeMatch) {
+    const minY = parseInt(rangeMatch[1], 10);
+    const maxY = parseInt(rangeMatch[2], 10);
+    if (Number.isFinite(minY) && Number.isFinite(maxY) && minY <= maxY && maxY <= 20) {
+      if (minY === 0 && maxY <= 2) {
+        return { level: 'fresh_grad', label: `${minY}–${maxY} thn (dari situs)` };
+      }
+      if (minY <= 2) {
+        return { level: 'junior', label: `${minY}–${maxY} thn (dari situs)` };
+      }
+      if (minY <= 4) {
+        return { level: 'mid', label: `${minY}–${maxY} thn (dari situs)` };
+      }
+      return { level: 'senior', label: `${minY}–${maxY} thn (dari situs)` };
+    }
   }
-  if (/\b(senior|sr\.?|lead|staff|specialist|expert|advisor)\b/i.test(t)) {
-    return 'senior';
+
+  const singleYearMatch = d.match(/(?:min(?:imal|imum)?\.?|at\s+least|pengalaman(?:\s+kerja)?|experience(?:\s+of)?|berpengalaman)\s*(?:kerja\s*)?(?:min(?:imal)?\.?\s*)?(\d{1,2})\+?\s*(?:years?|yrs?|tahun|thn)\b/i)
+    || d.match(/\b(\d{1,2})\+\s*(?:years?|yrs?|tahun|thn)\b/i);
+
+  if (singleYearMatch) {
+    const yrs = parseInt(singleYearMatch[1], 10);
+    if (Number.isFinite(yrs) && yrs <= 20) {
+      if (yrs === 0) return { level: 'fresh_grad', label: '0 thn / Fresh Grad (dari situs)' };
+      if (yrs <= 2) return { level: 'junior', label: `Min. ${yrs} thn (dari situs)` };
+      if (yrs <= 4) return { level: 'mid', label: `Min. ${yrs} thn (dari situs)` };
+      return { level: 'senior', label: `Min. ${yrs}+ thn (dari situs)` };
+    }
   }
-  if (/\b(junior|jr\.?|associate|officer|assistant)\b/i.test(t)) {
-    return 'junior';
+
+  if (/\b(fresh\s*grad(?:uate)?|lulusan\s*baru|tanpa\s*pengalaman|belum\s*berpengalaman|no\s*(?:prior\s*)?experience|terbuka\s*(?:untuk|bagi)\s*(?:mahasiswa|fresh\s*grad|lulusan\s*baru)|entry[\s-]level)\b/i.test(d)) {
+    return { level: 'fresh_grad', label: 'Fresh Grad / 0–1 thn (dari situs)' };
   }
-  if (/\b(fresh\s*graduate|lulusan\s*baru|0[\s-]1\s*(?:year|tahun)|no\s*experience)\b/i.test(d)) {
-    return 'fresh_grad';
+
+  // 3. Explicit seniority keyword in job title (e.g. Director, Manager, Senior, Lead)
+  // MUST override generic site filter tags (recruiters on LinkedIn sometimes leave Entry Level selected on Director/Manager posts!)
+  if (/\b(director|vp|vice president|head of|chief|cfo|cmo|coo|ceo|gm|general manager|superintendent|avp|svp)\b/i.test(t)) {
+    return { level: 'manager', label: 'Director / Head (dari judul)' };
   }
-  if (/\b([5-9]|1\d)\+?\s*(?:years?|tahun)\b/i.test(d)) {
-    return 'senior';
+  if (/\bmanager\b/i.test(t) && !/\b(assistant\s+manager|asst\.?\s*manager|trainee)\b/i.test(t)) {
+    return { level: 'manager', label: 'Manager (dari judul)' };
   }
-  if (/\b([12])\s*[-–]\s*[23]\s*(?:years?|tahun)\b/i.test(d)) {
-    return 'junior';
+  if (/\b(senior|sr\.?|lead|principal|expert|advisor|supervisor|spv|assistant\s+manager)\b/i.test(t)) {
+    return { level: 'senior', label: 'Senior / Lead (dari judul)' };
   }
-  return 'mid';
+
+  // 4. Explicit site API metadata (e.g., MagangHub, LinkedIn f_E filter, Kalibrr work_experience, Dealls)
+  if (siteLevel && siteLevel !== 'unspecified') {
+    return {
+      level: siteLevel,
+      label: siteLabel || siteLevel,
+    };
+  }
+
+  if (/\b(junior|jr\.?|entry|associate)\b/i.test(t)) {
+    return { level: 'junior', label: 'Junior / Associate (dari judul)' };
+  }
+
+  // 5. Honest fallback: do NOT invent "Mid-Level (3-5 thn)" when the site didn't state experience!
+  return {
+    level: 'unspecified',
+    label: siteLabel || 'Cek di Situs (tidak dicantumkan)',
+  };
+}
+
+export function detectExperienceLevel(title = '', description = '', siteLevel = '', siteLabel = '') {
+  return detectExperienceFromSite(title, description, siteLevel, siteLabel).level;
 }
 
 export function parseMonthlySalaryIdr(salaryStr = '') {
@@ -227,7 +292,14 @@ export function computeJobMatch(profile, job) {
   const locLower = `${job.location || ''} ${job.country || ''}`.toLowerCase();
   const descText = `${job.title || ''} ${job.description || ''} ${(job.tags || []).join(' ')}`;
   const jobKeywords = extractKeywords(descText, 24);
-  const jobLevel = job.experience_level || detectExperienceLevel(job.title, job.description);
+  const expDetected = detectExperienceFromSite(
+    job.title,
+    job.description,
+    job.experience_level || '',
+    job.experience_label || ''
+  );
+  const jobLevel = expDetected.level;
+  const jobExpLabel = expDetected.label;
   const jobSalaryIdr = job.salary_monthly_idr || parseMonthlySalaryIdr(job.salary);
 
   // 1. Role title alignment with bilingual synonym expansion (0 - 38 pts)
@@ -287,22 +359,24 @@ export function computeJobMatch(profile, job) {
   // 3. Experience Level & Salary Expectation Alignment (0 - 16 pts)
   let levelScore = 10;
   const userExp = criteria.years_experience || profile.experience_level || '';
-  if (userExp) {
+  if (userExp && userExp !== 'any') {
     const levelMap = {
       fresh_grad: ['fresh_grad', 'junior'],
-      '1-2': ['junior', 'mid', 'fresh_grad'],
-      '3-5': ['mid', 'senior'],
-      '5+': ['senior', 'manager'],
+      '1-2': ['junior', 'fresh_grad', 'mid'],
+      '3-5': ['mid', 'junior', 'senior'],
+      '5+': ['senior', 'manager', 'mid'],
       mid: ['mid', 'junior', 'senior'],
     };
     const idealLevels = levelMap[userExp] || ['mid'];
-    if (idealLevels[0] === jobLevel) {
+    if (jobLevel === 'unspecified') {
+      levelScore = 11;
+    } else if (idealLevels[0] === jobLevel) {
       levelScore = 16;
-      reasons.push(`Level pengalaman pas (${jobLevel.replace('_', ' ')})`);
+      reasons.push(`Pengalaman cocok: ${jobExpLabel}`);
     } else if (idealLevels.includes(jobLevel)) {
       levelScore = 12;
     } else {
-      levelScore = 5;
+      levelScore = 4;
     }
   }
 
@@ -342,6 +416,7 @@ export function computeJobMatch(profile, job) {
   return {
     score,
     experience_level: jobLevel,
+    experience_label: jobExpLabel,
     salary_monthly_idr: jobSalaryIdr,
     reasons,
     matchedKeywords: matchedKeywords.slice(0, 15),

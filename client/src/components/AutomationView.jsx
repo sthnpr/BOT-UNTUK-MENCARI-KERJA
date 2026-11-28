@@ -13,16 +13,20 @@ const DAY_OPTIONS = [
 ];
 
 const SOURCE_OPTIONS = [
+  { id: 'maganghub', label: 'MagangHub Kemnaker RI (Program Magang Nasional Resmi — GRATIS)' },
+  { id: 'karirhub', label: 'KarirHub Kemnaker RI (Katalog Lowongan Nasional, KitaLulus, TopLoker — GRATIS)' },
+  { id: 'dealls', label: 'Dealls Indonesia (Fresh Grad, Magang, Startup & Korporat — GRATIS)' },
+  { id: 'telegram_loker', label: 'Sosmed Channel Telegram Loker (@disnakerja, @openkerja, @goletskerja, @madingloker, @infolokerteknik — GRATIS)' },
+  { id: 'linkedin', label: 'LinkedIn Multi-Negara + Filter Level Pengalaman Asli (Arab Saudi, UAE, Qatar, Indonesia, Malaysia, Australia, Global — GRATIS)' },
+  { id: 'jobstreet', label: 'JobStreet & SEEK Regional (Indonesia, Malaysia, Singapore, Australia — GRATIS)' },
+  { id: 'kalibrr', label: 'Kalibrr Corporate Portal + Filter Fresh Grad (Indonesia & SEA — GRATIS)' },
   { id: 'corporate_portals', label: 'Portal Resmi Korporat (Saudi Aramco, SLB, Shell, Halliburton, Baker Hughes, ADNOC, QatarEnergy, TotalEnergies, Medco, Petrosea)' },
-  { id: 'linkedin', label: 'LinkedIn Multi-Negara (Arab Saudi, UAE, Qatar, Indonesia, Malaysia, Australia, Global)' },
-  { id: 'jobstreet', label: 'JobStreet & SEEK Regional (Indonesia, Malaysia, Singapore, Australia)' },
-  { id: 'kalibrr', label: 'Kalibrr Corporate Portal (Indonesia & SEA)' },
   { id: 'smartrecruiters', label: 'SmartRecruiters Global ATS (AECOM, Bosch, MNCs)' },
   { id: 'remoteok', label: 'RemoteOK (Global Remote)' },
   { id: 'remotive', label: 'Remotive (Global Remote)' },
-  { id: 'serpapi', label: 'Google Jobs Multi-Country via SerpAPI (gl=sa, gl=ae, gl=id — opsional)' },
-  { id: 'jsearch', label: 'RapidAPI JSearch Global (opsional)' },
-  { id: 'jooble', label: 'Jooble Global API (opsional)' },
+  { id: 'serpapi', label: 'Google Jobs Multi-Country via SerpAPI (opsional — API key)' },
+  { id: 'jsearch', label: 'RapidAPI JSearch Global (opsional — API key)' },
+  { id: 'jooble', label: 'Jooble Global API (opsional — API key)' },
 ];
 
 export default function AutomationView({ runtime, logs, onRefreshRuntime, onRunCycle, onClearLogs, notify }) {

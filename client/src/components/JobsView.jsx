@@ -26,11 +26,12 @@ import { api } from '../api/client.js';
 import LocationPicker from './LocationPicker.jsx';
 
 const LEVEL_LABELS = {
-  fresh_grad: 'Fresh Grad / MT / Magang',
-  junior: 'Junior (1–2 thn)',
+  fresh_grad: 'Fresh Grad / Magang / 0–1 thn',
+  junior: 'Junior / 1–2 thn',
   mid: 'Mid-Level (3–5 thn)',
-  senior: 'Senior / Specialist',
+  senior: 'Senior (5+ thn)',
   manager: 'Manager / Lead',
+  unspecified: 'Tidak Dicantumkan di Situs',
 };
 
 const WORK_TYPE_LABELS = {
@@ -42,6 +43,10 @@ const WORK_TYPE_LABELS = {
 };
 
 const SOURCE_LABELS = {
+  maganghub: 'MagangHub Kemnaker',
+  karirhub: 'KarirHub Kemnaker',
+  dealls: 'Dealls Indonesia',
+  telegram_loker: 'Sosmed Telegram Loker',
   jobstreet: 'JobStreet / SEEK',
   linkedin: 'LinkedIn',
   kalibrr: 'Kalibrr',
@@ -248,9 +253,14 @@ export default function JobsView({
 
       await onReloadAll();
       await fetchFilteredJobs();
+      const sourceBreakdown = Object.entries(res.sourceSummary || {})
+        .filter(([, info]) => info?.count > 0)
+        .map(([src, info]) => `${SOURCE_LABELS[src] || src}: ${info.count}`)
+        .slice(0, 5)
+        .join(' · ');
       notify(
         res.fetched > 0
-          ? `Ketemu ${res.fetched} lowongan khusus [${(res.requestedCountries || selectedLocations).join(', ')}] (${res.hrFound || 0} email HR baru).`
+          ? `Ketemu ${res.fetched} lowongan (${sourceBreakdown || (res.requestedCountries || selectedLocations).join(', ')}).`
           : `Belum ada lowongan baru untuk "${q || 'target profil'}" di [${selectedLocations.join(', ')}]. Coba kata kunci lebih umum.`,
         res.fetched > 0 ? 'success' : 'info'
       );
@@ -477,10 +487,11 @@ export default function JobsView({
                   value={criteria.years_experience}
                   onChange={(e) => setCriteria({ ...criteria, years_experience: e.target.value })}
                 >
-                  <option value="fresh_grad">Fresh Graduate / 0–1 thn / MT</option>
+                  <option value="fresh_grad">Fresh Graduate / Magang / 0–1 thn</option>
                   <option value="1-2">Junior (1–2 tahun)</option>
                   <option value="3-5">Mid-Level (3–5 tahun)</option>
                   <option value="5+">Senior / Manager (5+ tahun)</option>
+                  <option value="any">Semua Level Pengalaman</option>
                 </select>
               </div>
 
@@ -991,8 +1002,18 @@ export default function JobsView({
                         <span className="badge badge--info" style={{ fontSize: 10.5 }}>
                           {job.country}
                         </span>
-                        <span className="badge badge--neutral" style={{ fontSize: 10.5 }}>
-                          {LEVEL_LABELS[job.experience_level] || job.experience_level}
+                        <span
+                          className={`badge ${
+                            job.experience_level === 'fresh_grad'
+                              ? 'badge--success'
+                              : job.experience_level === 'junior'
+                              ? 'badge--accent'
+                              : 'badge--neutral'
+                          }`}
+                          style={{ fontSize: 10.5 }}
+                          title={`Level terdeteksi dari situs sumber: ${job.experience_label || LEVEL_LABELS[job.experience_level] || '-'}`}
+                        >
+                          {job.experience_label || LEVEL_LABELS[job.experience_level] || 'Cek di Situs'}
                         </span>
                         <span className="badge badge--neutral" style={{ fontSize: 10.5 }}>
                           {SOURCE_LABELS[job.source] || job.source}

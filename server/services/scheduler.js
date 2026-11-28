@@ -190,14 +190,15 @@ export function upsertDiscoveredJobs(rawJobs = [], profile) {
   const insertStmt = db.prepare(`
     INSERT INTO jobs (
       external_id, source, title, company, company_domain, company_logo,
-      location, country, work_type, salary, experience_level, salary_monthly_idr,
+      location, country, work_type, salary, experience_level, experience_label, salary_monthly_idr,
       url, career_portal_url, linkedin_hr_url,
       description, tags_json, posted_at,
       match_score, match_reasons_json, hr_email, hr_email_confidence, hr_candidates_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(external_id) DO UPDATE SET
       country = COALESCE(NULLIF(excluded.country, ''), jobs.country),
       experience_level = excluded.experience_level,
+      experience_label = excluded.experience_label,
       salary_monthly_idr = CASE WHEN excluded.salary_monthly_idr > 0 THEN excluded.salary_monthly_idr ELSE jobs.salary_monthly_idr END,
       career_portal_url = COALESCE(NULLIF(excluded.career_portal_url, ''), jobs.career_portal_url),
       linkedin_hr_url = COALESCE(NULLIF(excluded.linkedin_hr_url, ''), jobs.linkedin_hr_url),
@@ -225,7 +226,8 @@ export function upsertDiscoveredJobs(rawJobs = [], profile) {
       job.country || '',
       job.work_type || '',
       job.salary || '',
-      match.experience_level || 'mid',
+      match.experience_level || 'unspecified',
+      match.experience_label || '',
       match.salary_monthly_idr || 0,
       job.url || '',
       job.career_portal_url || '',
@@ -381,12 +383,13 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
 
     // Step 1: Search live job sources
     if (!skipSearch) {
-      st.stage = 'Mencari lowongan dari LinkedIn & job boards...';
+      st.stage = 'Mencari lowongan dari MagangHub, KarirHub, Dealls, Telegram, LinkedIn & JobStreet...';
       broadcastRuntime();
       const { jobs, sourceSummary } = await fetchAllEnabledJobSources({
         roles: profile.target_roles,
         locations: profile.target_locations,
         enabledSources: cfg.sources,
+        experiencePref: profile.search_criteria?.years_experience || profile.experience_level || 'any',
       });
       summary.sourceSummary = sourceSummary;
       const { added, updated } = upsertDiscoveredJobs(jobs, profile);
