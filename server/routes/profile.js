@@ -2,7 +2,7 @@ import express from 'express';
 import fs from 'node:fs';
 import multer from 'multer';
 import path from 'node:path';
-import { UPLOADS_DIR, getProfile, updateProfile, db, logActivity } from '../db/database.js';
+import { getUserUploadsDir, getProfile, updateProfile, db, logActivity } from '../db/database.js';
 import { extractTextFromCvFile, parseCvTextHeuristically } from '../services/cvParser.js';
 import { parseCvWithAiIfConfigured } from '../services/aiService.js';
 import { computeJobMatch } from '../utils/text.js';
@@ -10,7 +10,7 @@ import { computeJobMatch } from '../utils/text.js';
 const router = express.Router();
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
+  destination: (_req, _file, cb) => cb(null, getUserUploadsDir()),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '.txt').toLowerCase();
     cb(null, `master_cv_${Date.now()}${ext}`);

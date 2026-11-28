@@ -8,8 +8,8 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: var(--bg-ambient);
-  background-attachment: fixed;
+  background-color: var(--bg-canvas);
+  background-image: var(--bg-ambient);
   color: var(--ink-primary);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -82,17 +82,14 @@ textarea {
   font-size: inherit;
 }
 
-/* Glassmorphic Futuristic Surfaces */
+/* Crisp Layered Futuristic Surfaces (Mobile & iOS Safari GPU-safe) */
 .surface-card {
-  background: var(--bg-surface);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--specular-top), var(--shadow-xs);
-  transition: border-color var(--duration-med) var(--ease-spring),
-    box-shadow var(--duration-med) var(--ease-spring),
-    transform var(--duration-med) var(--ease-spring);
+  transition: border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .surface-card--padded {
@@ -580,15 +577,14 @@ textarea {
 }
 
 .view-stage {
-  animation: viewEnter 340ms var(--ease-spring);
+  animation: viewEnter 220ms var(--ease-out);
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
 
 .cascade-item {
-  animation: cardCascade 380ms var(--ease-spring) backwards;
-  animation-delay: calc(var(--stagger, 0) * 38ms);
+  /* Kept lightweight so large job lists render smoothly on iPhone Safari */
 }
 
 .spin {

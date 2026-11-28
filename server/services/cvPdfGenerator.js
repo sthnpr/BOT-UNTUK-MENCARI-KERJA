@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
-import { GENERATED_CVS_DIR } from '../db/database.js';
+import { getUserGeneratedCvsDir } from '../db/database.js';
 import { slugifyFilename } from '../utils/text.js';
 
 export function buildTailoredCvMarkdown(cv = {}, lang = 'en') {
@@ -71,7 +71,7 @@ export function buildTailoredCvMarkdown(cv = {}, lang = 'en') {
 export async function generateAtsPdfCv(cv = {}, job = {}, lang = 'en') {
   const isId = lang === 'id';
   const filename = `CV_${slugifyFilename(cv.full_name || 'Candidate')}_${slugifyFilename(job.company || 'Company')}_${Date.now()}.pdf`;
-  const outputPath = path.join(GENERATED_CVS_DIR, filename);
+  const outputPath = path.join(getUserGeneratedCvsDir(), filename);
 
   await new Promise((resolve, reject) => {
     const doc = new PDFDocument({

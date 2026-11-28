@@ -1,20 +1,77 @@
+const TOKEN_STORAGE_KEY = 'lamarflow_session_token';
+
+export function getSavedToken() {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore private browsing quota errors
+  }
+}
+
 async function request(path, options = {}) {
   const isFormData = options.body instanceof FormData;
+  const token = getSavedToken();
   const res = await fetch(path, {
+    credentials: 'include',
     ...options,
     headers: {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { 'X-Session-Token': token } : {}),
       ...(options.headers || {}),
     },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
 
+function appendTokenParam(url) {
+  const token = getSavedToken();
+  if (!token) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+}
+
 export const api = {
+  // Auth (Guest, Login, Register, Upgrade Guest, Logout)
+  getMe: () => request('/api/auth/me'),
+  enterGuest: async (display_name = '') => {
+    const res = await request('/api/auth/guest', { method: 'POST', body: JSON.stringify({ display_name }) });
+    if (res.token) setSavedToken(res.token);
+    return res;
+  },
+  register: async (body) => {
+    const res = await request('/api/auth/register', { method: 'POST', body: JSON.stringify(body) });
+    if (res.token) setSavedToken(res.token);
+    return res;
+  },
+  login: async (body) => {
+    const res = await request('/api/auth/login', { method: 'POST', body: JSON.stringify(body) });
+    if (res.token) setSavedToken(res.token);
+    return res;
+  },
+  upgradeGuest: (body) =>
+    request('/api/auth/upgrade-guest', { method: 'POST', body: JSON.stringify(body) }),
+  logout: async () => {
+    try {
+      await request('/api/auth/logout', { method: 'POST' });
+    } finally {
+      setSavedToken('');
+    }
+  },
+
   // Profile & CV
   getProfile: () => request('/api/profile'),
   saveProfile: (body) => request('/api/profile', { method: 'PUT', body: JSON.stringify(body) }),
@@ -25,7 +82,7 @@ export const api = {
   },
   parseCvText: (raw_cv_text) =>
     request('/api/profile/parse-text', { method: 'POST', body: JSON.stringify({ raw_cv_text }) }),
-  getOriginalMasterPdfUrl: () => '/api/profile/original-pdf',
+  getOriginalMasterPdfUrl: () => appendTokenParam('/api/profile/original-pdf'),
 
   // Settings
   getSettings: () => request('/api/settings'),
@@ -67,7 +124,7 @@ export const api = {
     const qs = new URLSearchParams();
     if (inline) qs.set('inline', '1');
     if (forceOriginal) qs.set('original', '1');
-    return `/api/applications/${id}/pdf${qs.toString() ? `?${qs}` : ''}`;
+    return appendTokenParam(`/api/applications/${id}/pdf${qs.toString() ? `?${qs}` : ''}`);
   },
 
   // Automation
@@ -80,4 +137,5 @@ export const api = {
     request('/api/automation/run-now', { method: 'POST', body: JSON.stringify({ skipSearch }) }),
   getLogs: (limit = 80) => request(`/api/automation/logs?limit=${limit}`),
   clearLogs: () => request('/api/automation/logs', { method: 'DELETE' }),
+  getStreamUrl: () => appendTokenParam('/api/automation/stream'),
 };

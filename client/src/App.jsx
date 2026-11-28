@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Menu, RefreshCw, Sun, Moon, X } from 'lucide-react';
+import { Component, useState, useEffect, useCallback } from 'react';
+import { Menu, RefreshCw, Sun, Moon, X, UserPlus } from 'lucide-react';
 import { api } from './api/client.js';
+import AuthScreen from './components/AuthScreen.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import OverviewView from './components/OverviewView.jsx';
 import ProfileCvView from './components/ProfileCvView.jsx';
@@ -18,7 +19,37 @@ const VIEW_TITLES = {
   settings: '05 · API AI & Email SMTP',
 };
 
-export default function App() {
+class AppErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: error?.message || 'Terjadi kesalahan tampilan.' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="auth-page">
+          <div className="auth-card" style={{ textAlign: 'center' }}>
+            <h2>Tampilan sedang memulihkan diri</h2>
+            <p style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>{this.state.message}</p>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => window.location.reload()}
+            >
+              Muat Ulang Halaman
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function LamarFlowApp() {
   const [theme, setTheme] = useState(() => {
     try {
       return localStorage.getItem('lamarflow_theme') || 'dark';
@@ -26,6 +57,12 @@ export default function App() {
       return 'dark';
     }
   });
+
+  const [authChecked, setAuthChecked] = useState(false);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [upgradeForm, setUpgradeForm] = useState({ display_name: '', email: '', password: '' });
+  const [upgrading, setUpgrading] = useState(false);
 
   const [activeTab, setActiveTab] = useState('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -57,7 +94,28 @@ export default function App() {
     }, 4500);
   }, []);
 
+  // Check active session on startup
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const me = await api.getMe();
+        if (!cancelled) {
+          setCurrentUser(me.authenticated ? me.user : null);
+        }
+      } catch {
+        if (!cancelled) setCurrentUser(null);
+      } finally {
+        if (!cancelled) setAuthChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const loadAll = useCallback(async () => {
+    if (!currentUser) return;
     try {
       const [prof, sett, jobRes, appRes, autoRes, logRes] = await Promise.all([
         api.getProfile(),
@@ -75,11 +133,16 @@ export default function App() {
       setRuntime(autoRes);
       setLogs(logRes.logs || []);
     } catch (err) {
-      notify(`Gagal memuat data: ${err.message}`, 'error');
+      if (err.status === 401) {
+        setCurrentUser(null);
+      } else {
+        notify(`Gagal memuat data: ${err.message}`, 'error');
+      }
     }
-  }, [notify]);
+  }, [currentUser, notify]);
 
   useEffect(() => {
+    if (!currentUser) return;
     let cancelled = false;
     (async () => {
       if (!cancelled) await loadAll();
@@ -87,35 +150,87 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [loadAll]);
+  }, [currentUser, loadAll]);
 
+  // Scoped SSE stream — connects ONLY when logged in and never loops wildly on mobile disconnect
   useEffect(() => {
-    const es = new EventSource('/api/automation/stream');
+    if (!currentUser) return;
+    let es = null;
+    try {
+      es = new EventSource(api.getStreamUrl());
+      es.addEventListener('activity', (evt) => {
+        try {
+          const entry = JSON.parse(evt.data);
+          setLogs((prev) => [entry, ...prev].slice(0, 80));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('status', (evt) => {
+        try {
+          const nextStatus = JSON.parse(evt.data);
+          setRuntime((prev) => ({ ...(prev || {}), ...nextStatus }));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('refresh', () => {
+        loadAll();
+      });
+    } catch {
+      // EventSource not available or blocked; app remains 100% functional via REST
+    }
+    return () => {
+      if (es) es.close();
+    };
+  }, [currentUser, loadAll]);
 
-    es.addEventListener('activity', (evt) => {
-      try {
-        const entry = JSON.parse(evt.data);
-        setLogs((prev) => [entry, ...prev].slice(0, 100));
-      } catch {
-        // ignore
-      }
-    });
+  const handleAuthenticated = (user) => {
+    setProfile(null);
+    setSettings(null);
+    setJobs([]);
+    setApplications([]);
+    setRuntime(null);
+    setLogs([]);
+    setSelectedAppId(null);
+    setActiveTab('overview');
+    setCurrentUser(user);
+    notify(
+      user.is_guest
+        ? `Masuk sebagai ${user.display_name}. Ruang kerja pribadi siap dipakai!`
+        : `Selamat datang kembali, ${user.display_name}!`,
+      'success'
+    );
+  };
 
-    es.addEventListener('status', (evt) => {
-      try {
-        const nextStatus = JSON.parse(evt.data);
-        setRuntime((prev) => ({ ...(prev || {}), ...nextStatus }));
-      } catch {
-        // ignore
-      }
-    });
+  const handleLogout = async () => {
+    await api.logout();
+    setCurrentUser(null);
+    setProfile(null);
+    setSettings(null);
+    setJobs([]);
+    setApplications([]);
+    setRuntime(null);
+    setLogs([]);
+    setMobileMenuOpen(false);
+    notify('Berhasil keluar dari akun.', 'info');
+  };
 
-    es.addEventListener('refresh', () => {
-      loadAll();
-    });
-
-    return () => es.close();
-  }, [loadAll]);
+  const handleUpgradeSubmit = async (e) => {
+    e.preventDefault();
+    setUpgrading(true);
+    try {
+      const res = await api.upgradeGuest(upgradeForm);
+      setCurrentUser(res.user);
+      setShowUpgradeModal(false);
+      setUpgradeForm({ display_name: '', email: '', password: '' });
+      notify('Akun Guest berhasil di-upgrade permanen! Semua CV & lowonganmu tersimpan aman.', 'success');
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setUpgrading(false);
+    }
+  };
 
   const handleToggleBot = async (enabled) => {
     try {
@@ -133,7 +248,7 @@ export default function App() {
       await loadAll();
       const s = res.summary || {};
       notify(
-        `Siklus selesai: ${s.discoveredNew || 0} loker baru, ${s.tailoredCount || 0} CV dipoles AI, ${s.sentCount || 0} terkirim.`,
+        `Siklus selesai: ${s.discoveredNew || 0} loker baru, ${s.tailoredCount || 0} CV disiapkan, ${s.sentCount || 0} terkirim.`,
         'success'
       );
     } catch (err) {
@@ -151,6 +266,18 @@ export default function App() {
     setLogs([]);
   };
 
+  if (!authChecked) {
+    return (
+      <div className="auth-page">
+        <div style={{ color: 'var(--ink-secondary)', fontSize: 13.5 }}>Memuat LamarFlow...</div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  }
+
   const counts = {
     jobs: jobs.length,
     ready: applications.filter((a) => a.status === 'ready_to_send').length,
@@ -159,18 +286,24 @@ export default function App() {
   return (
     <div className="app-shell">
       <Sidebar
+        user={currentUser}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         counts={counts}
         runtime={runtime}
         onToggleBot={handleToggleBot}
+        onOpenUpgrade={() => {
+          setUpgradeForm({ display_name: currentUser.display_name || '', email: '', password: '' });
+          setShowUpgradeModal(true);
+        }}
+        onLogout={handleLogout}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
       {mobileMenuOpen && (
         <div
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 40 }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 40 }}
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
@@ -190,6 +323,18 @@ export default function App() {
           </div>
 
           <div className="topbar__actions">
+            {currentUser.is_guest && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => {
+                  setUpgradeForm({ display_name: currentUser.display_name || '', email: '', password: '' });
+                  setShowUpgradeModal(true);
+                }}
+              >
+                <UserPlus size={13} /> Simpan Akun
+              </button>
+            )}
             {runtime?.isRunning && (
               <span className="badge badge--warning">
                 <RefreshCw size={12} className="spin" /> {runtime.currentStage}
@@ -209,7 +354,7 @@ export default function App() {
         </header>
 
         <main className="workspace">
-          <div key={activeTab} className="view-stage">
+          <div key={`${currentUser.id}-${activeTab}`} className="view-stage">
             {activeTab === 'overview' && (
               <OverviewView
                 profile={profile}
@@ -284,6 +429,68 @@ export default function App() {
         </main>
       </div>
 
+      {/* Upgrade Guest Account Modal */}
+      {showUpgradeModal && (
+        <div className="modal-backdrop" onClick={() => setShowUpgradeModal(false)}>
+          <div className="modal-panel" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <h2>Simpan Akun Guest Jadi Permanen</h2>
+                <p style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                  Semua CV, hasil pencarian, dan pengaturan kamu saat ini akan tetap utuh dan bisa login dari HP/laptop mana pun.
+                </p>
+              </div>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setShowUpgradeModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpgradeSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="field">
+                <label className="field__label">Nama Lengkap</label>
+                <input
+                  className="input"
+                  required
+                  value={upgradeForm.display_name}
+                  onChange={(e) => setUpgradeForm({ ...upgradeForm, display_name: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label">Email</label>
+                <input
+                  className="input"
+                  type="email"
+                  required
+                  placeholder="nama@email.com"
+                  value={upgradeForm.email}
+                  onChange={(e) => setUpgradeForm({ ...upgradeForm, email: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label">Password</label>
+                <input
+                  className="input"
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Minimal 6 karakter"
+                  value={upgradeForm.password}
+                  onChange={(e) => setUpgradeForm({ ...upgradeForm, password: e.target.value })}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button type="button" className="btn btn--secondary" onClick={() => setShowUpgradeModal(false)}>
+                  Nanti Saja
+                </button>
+                <button type="submit" className="btn btn--primary" disabled={upgrading}>
+                  {upgrading ? 'Menyimpan...' : 'Simpan Permanen'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Toast stack */}
       <div className="toast-stack" role="status" aria-live="polite">
         {toasts.map((t) => (
@@ -301,5 +508,13 @@ export default function App() {
         ))}
       </div>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <LamarFlowApp />
+    </AppErrorBoundary>
   );
 }

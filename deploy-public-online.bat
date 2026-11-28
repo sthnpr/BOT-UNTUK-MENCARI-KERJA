@@ -20,14 +20,14 @@ timeout /t 3 /nobreak >nul
 echo.
 echo [3/3] Membuka Public HTTPS Tunnel (Cloudflare)...
 echo       Link publik https://xxxx.trycloudflare.com akan muncul di bawah!
-echo       Link tersebut bisa langsung dibuka dari HP / luar rumah.
+echo       Setiap orang yang buka link ini mendapat akun/Guest terpisah.
 echo.
 
 where cloudflared >nul 2>nul
 if %errorlevel%==0 (
-  cloudflared tunnel --url http://localhost:3001
+  cloudflared tunnel --url http://127.0.0.1:3001
 ) else (
   echo cloudflared belum terinstall global, menjalankan otomatis via npx...
-  npx -y cloudflared tunnel --url http://localhost:3001
+  npx -y cloudflared tunnel --url http://127.0.0.1:3001
 )
 pause

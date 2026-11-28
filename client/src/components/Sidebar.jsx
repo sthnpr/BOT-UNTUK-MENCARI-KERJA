@@ -1,4 +1,4 @@
-import { Home, Play, Pause } from 'lucide-react';
+import { Home, Play, Pause, LogOut, UserPlus, User } from 'lucide-react';
 
 const WORKFLOW_STEPS = [
   { id: 'profile', step: '01', label: 'CV & Bidang Kerja' },
@@ -9,11 +9,14 @@ const WORKFLOW_STEPS = [
 ];
 
 export default function Sidebar({
+  user,
   activeTab,
   onSelectTab,
   counts,
   runtime,
   onToggleBot,
+  onOpenUpgrade,
+  onLogout,
   mobileOpen,
   onCloseMobile,
 }) {
@@ -29,6 +32,71 @@ export default function Sidebar({
           <div className="brand__sub">AI Job Hunter</div>
         </div>
       </div>
+
+      {/* Active User / Guest Account Card */}
+      {user && (
+        <div className="user-pill-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+              <User size={14} color="var(--accent-primary)" />
+              <span
+                style={{
+                  fontWeight: 650,
+                  fontSize: 12.5,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {user.display_name}
+              </span>
+            </div>
+            <span className={`badge ${user.is_guest ? 'badge--warning' : 'badge--accent'}`} style={{ fontSize: 10 }}>
+              {user.is_guest ? 'Guest' : 'Akun'}
+            </span>
+          </div>
+
+          {!user.is_guest && user.email && (
+            <div
+              style={{
+                fontSize: 11,
+                color: 'var(--ink-muted)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {user.email}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 6 }}>
+            {user.is_guest && (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                style={{ flex: 1, height: 27, fontSize: 11 }}
+                onClick={() => {
+                  onOpenUpgrade();
+                  onCloseMobile();
+                }}
+              >
+                <UserPlus size={12} /> Simpan Akun
+              </button>
+            )}
+            <button
+              id="sidebar-logout-btn"
+              type="button"
+              className="btn btn--ghost btn--sm"
+              style={{ height: 27, fontSize: 11, ...(user.is_guest ? {} : { width: '100%' }) }}
+              onClick={onLogout}
+              title="Keluar / Ganti Akun"
+            >
+              <LogOut size={12} /> Keluar
+            </button>
+          </div>
+        </div>
+      )}
 
       <nav className="nav-list">
         <button

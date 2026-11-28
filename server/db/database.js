@@ -4,20 +4,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encryptSecret, decryptSecret, maskSecret } from '../utils/crypto.js';
 import { broadcastEvent } from '../utils/sse.js';
+import { getCurrentUserId } from '../utils/userContext.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '../..');
 export const DATA_DIR = path.join(ROOT_DIR, 'data');
+export const WORKSPACES_DIR = path.join(DATA_DIR, 'workspaces');
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 export const GENERATED_CVS_DIR = path.join(DATA_DIR, 'generated-cvs');
 
-for (const dir of [DATA_DIR, UPLOADS_DIR, GENERATED_CVS_DIR]) {
+for (const dir of [DATA_DIR, WORKSPACES_DIR, UPLOADS_DIR, GENERATED_CVS_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
 }
-
-const DB_PATH = path.join(DATA_DIR, 'lamarflow.db');
-export const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
 export const DEFAULT_SOURCES = [
   'linkedin',
@@ -32,15 +30,32 @@ export const DEFAULT_SOURCES = [
   'arbeitnow',
 ];
 
-function ensureColumn(table, column, definition) {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+function sanitizeUserId(userId) {
+  return String(userId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'default';
+}
+
+export function getUserUploadsDir(explicitUserId) {
+  const dir = path.join(UPLOADS_DIR, sanitizeUserId(explicitUserId || getCurrentUserId()));
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function getUserGeneratedCvsDir(explicitUserId) {
+  const dir = path.join(GENERATED_CVS_DIR, sanitizeUserId(explicitUserId || getCurrentUserId()));
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function ensureColumn(conn, table, column, definition) {
+  const cols = conn.prepare(`PRAGMA table_info(${table})`).all();
   if (!cols.some((c) => c.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    conn.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
 
-function initSchema() {
-  db.exec(`
+function initWorkspaceSchema(conn) {
+  conn.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  conn.exec(`
     CREATE TABLE IF NOT EXISTS profile (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       full_name TEXT DEFAULT '',
@@ -56,6 +71,7 @@ function initSchema() {
       cv_filename TEXT DEFAULT '',
       cv_file_path TEXT DEFAULT '',
       cv_tailor_mode TEXT DEFAULT 'surgical',
+      search_criteria_json TEXT DEFAULT '{}',
       skills_json TEXT DEFAULT '[]',
       experience_json TEXT DEFAULT '[]',
       projects_json TEXT DEFAULT '[]',
@@ -63,8 +79,8 @@ function initSchema() {
       education_json TEXT DEFAULT '[]',
       certifications_json TEXT DEFAULT '[]',
       languages_json TEXT DEFAULT '["Bahasa Indonesia (Native)", "English (Professional)"]',
-      target_roles_json TEXT DEFAULT '["Geophysicist", "Geologist"]',
-      target_locations_json TEXT DEFAULT '["Indonesia", "Saudi Arabia", "United Arab Emirates", "Malaysia"]',
+      target_roles_json TEXT DEFAULT '[]',
+      target_locations_json TEXT DEFAULT '["Indonesia"]',
       work_types_json TEXT DEFAULT '["full-time", "remote", "hybrid"]',
       experience_level TEXT DEFAULT 'mid',
       expected_salary TEXT DEFAULT '',
@@ -116,6 +132,8 @@ function initSchema() {
       country TEXT DEFAULT '',
       work_type TEXT DEFAULT '',
       salary TEXT DEFAULT '',
+      experience_level TEXT DEFAULT 'mid',
+      salary_monthly_idr INTEGER DEFAULT 0,
       url TEXT DEFAULT '',
       career_portal_url TEXT DEFAULT '',
       linkedin_hr_url TEXT DEFAULT '',
@@ -176,32 +194,30 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_logs_created ON activity_logs(created_at DESC);
   `);
 
-  // Safe migrations for existing installations
-  ensureColumn('profile', 'cv_file_path', "TEXT DEFAULT ''");
-  ensureColumn('profile', 'cv_tailor_mode', "TEXT DEFAULT 'surgical'");
-  ensureColumn('profile', 'projects_json', "TEXT DEFAULT '[]'");
-  ensureColumn('profile', 'organizations_json', "TEXT DEFAULT '[]'");
-  ensureColumn('profile', 'search_criteria_json', "TEXT DEFAULT '{}'");
+  ensureColumn(conn, 'profile', 'cv_file_path', "TEXT DEFAULT ''");
+  ensureColumn(conn, 'profile', 'cv_tailor_mode', "TEXT DEFAULT 'surgical'");
+  ensureColumn(conn, 'profile', 'projects_json', "TEXT DEFAULT '[]'");
+  ensureColumn(conn, 'profile', 'organizations_json', "TEXT DEFAULT '[]'");
+  ensureColumn(conn, 'profile', 'search_criteria_json', "TEXT DEFAULT '{}'");
 
-  ensureColumn('jobs', 'country', "TEXT DEFAULT ''");
-  ensureColumn('jobs', 'career_portal_url', "TEXT DEFAULT ''");
-  ensureColumn('jobs', 'linkedin_hr_url', "TEXT DEFAULT ''");
-  ensureColumn('jobs', 'experience_level', "TEXT DEFAULT 'mid'");
-  ensureColumn('jobs', 'salary_monthly_idr', 'INTEGER DEFAULT 0');
+  ensureColumn(conn, 'jobs', 'country', "TEXT DEFAULT ''");
+  ensureColumn(conn, 'jobs', 'career_portal_url', "TEXT DEFAULT ''");
+  ensureColumn(conn, 'jobs', 'linkedin_hr_url', "TEXT DEFAULT ''");
+  ensureColumn(conn, 'jobs', 'experience_level', "TEXT DEFAULT 'mid'");
+  ensureColumn(conn, 'jobs', 'salary_monthly_idr', 'INTEGER DEFAULT 0');
 
-  ensureColumn('applications', 'use_original_pdf', 'INTEGER DEFAULT 0');
+  ensureColumn(conn, 'applications', 'use_original_pdf', 'INTEGER DEFAULT 0');
 
-  db.prepare(`INSERT OR IGNORE INTO profile (id) VALUES (1)`).run();
-  db.prepare(`INSERT OR IGNORE INTO automation_config (id) VALUES (1)`).run();
+  conn.prepare(`INSERT OR IGNORE INTO profile (id) VALUES (1)`).run();
+  conn.prepare(`INSERT OR IGNORE INTO automation_config (id) VALUES (1)`).run();
 
-  // Upgrade legacy sources_json so existing DBs automatically gain JobStreet, Kalibrr, SmartRecruiters & Corporate Portals
-  const autoRow = db.prepare(`SELECT sources_json FROM automation_config WHERE id = 1`).get();
+  const autoRow = conn.prepare(`SELECT sources_json FROM automation_config WHERE id = 1`).get();
   if (autoRow?.sources_json) {
     try {
       const existingSources = JSON.parse(autoRow.sources_json);
       if (Array.isArray(existingSources) && !existingSources.includes('jobstreet')) {
         const merged = [...new Set([...existingSources, 'jobstreet', 'kalibrr', 'smartrecruiters', 'corporate_portals', 'remoteok'])];
-        db.prepare(`UPDATE automation_config SET sources_json = ? WHERE id = 1`).run(JSON.stringify(merged));
+        conn.prepare(`UPDATE automation_config SET sources_json = ? WHERE id = 1`).run(JSON.stringify(merged));
       }
     } catch {
       // ignore
@@ -209,7 +225,45 @@ function initSchema() {
   }
 }
 
-initSchema();
+// LRU pool of isolated per-user SQLite connections
+const dbPool = new Map();
+const MAX_OPEN_DBS = 40;
+
+export function getDbForUser(userId) {
+  const safeId = sanitizeUserId(userId);
+  if (dbPool.has(safeId)) {
+    const conn = dbPool.get(safeId);
+    // refresh LRU order
+    dbPool.delete(safeId);
+    dbPool.set(safeId, conn);
+    return conn;
+  }
+
+  if (dbPool.size >= MAX_OPEN_DBS) {
+    const oldestKey = dbPool.keys().next().value;
+    const oldestConn = dbPool.get(oldestKey);
+    dbPool.delete(oldestKey);
+    try { oldestConn.close(); } catch { /* ignore */ }
+  }
+
+  const dbFile = path.join(WORKSPACES_DIR, `${safeId}.db`);
+  const conn = new DatabaseSync(dbFile);
+  initWorkspaceSchema(conn);
+  dbPool.set(safeId, conn);
+  return conn;
+}
+
+// Transparent Proxy routing all db.prepare/db.exec calls to the active user's isolated database
+export const db = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      const activeConn = getDbForUser(getCurrentUserId());
+      const value = activeConn[prop];
+      return typeof value === 'function' ? value.bind(activeConn) : value;
+    },
+  }
+);
 
 export function safeJsonParse(str, fallback) {
   if (!str) return fallback;

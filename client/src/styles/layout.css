@@ -7,8 +7,6 @@
 
 .sidebar {
   background: var(--bg-sidebar);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
@@ -159,7 +157,7 @@
   margin-top: 10px;
   padding: 13px;
   border-radius: var(--radius-md);
-  background: var(--bg-surface);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--specular-top);
   display: flex;
@@ -206,8 +204,6 @@
   top: 0;
   z-index: 20;
   background: var(--bg-topbar);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
   border-bottom: 1px solid var(--border-subtle);
   padding: 13px 26px;
   display: flex;
@@ -250,8 +246,7 @@
 .step-card {
   position: relative;
   overflow: hidden;
-  background: var(--bg-surface);
-  backdrop-filter: blur(16px);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--specular-top), var(--shadow-xs);
@@ -311,8 +306,7 @@
 .search-hero {
   position: relative;
   overflow: hidden;
-  background: var(--bg-surface);
-  backdrop-filter: blur(20px);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
   box-shadow: var(--specular-top), var(--shadow-sm);
@@ -436,8 +430,7 @@
 }
 
 .stat-tile {
-  background: var(--bg-surface);
-  backdrop-filter: blur(16px);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--specular-top), var(--shadow-xs);
@@ -535,8 +528,7 @@
 }
 
 .job-row {
-  background: var(--bg-surface);
-  backdrop-filter: blur(16px);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--specular-top), var(--shadow-xs);
@@ -639,7 +631,7 @@
 .app-queue-item {
   width: 100%;
   text-align: left;
-  background: var(--bg-surface);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 12px 14px;
@@ -940,8 +932,7 @@
   top: 76px;
   max-height: calc(100vh - 96px);
   overflow-y: auto;
-  background: var(--bg-surface);
-  backdrop-filter: blur(18px);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--specular-top), var(--shadow-xs);
@@ -1042,8 +1033,7 @@
 
 /* Sort Bar (Top of Right Column — Shopee/Tokopedia style) */
 .sort-bar {
-  background: var(--bg-surface);
-  backdrop-filter: blur(16px);
+  background: var(--bg-surface-solid);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   box-shadow: var(--specular-top);
@@ -1149,4 +1139,59 @@
   .cv-paper {
     padding: 20px 18px;
   }
+}
+
+/* Auth & Multi-User Landing Screen */
+.auth-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--specular-top), var(--shadow-md);
+  padding: 28px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.user-pill-card {
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 8px;
+  flex-shrink: 0;
 }

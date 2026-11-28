@@ -9,6 +9,7 @@ import {
   getWeeklyAndDailyApplicationCounts,
 } from '../db/database.js';
 import { broadcastEvent } from '../utils/sse.js';
+import { getCurrentUserId, runWithUserContext } from '../utils/userContext.js';
 import { computeJobMatch } from '../utils/text.js';
 import { fetchAllEnabledJobSources } from './jobSources.js';
 import { discoverHrEmailsForJob } from './hrEmailFinder.js';
@@ -17,10 +18,17 @@ import { buildTailoredCvMarkdown, generateAtsPdfCv } from './cvPdfGenerator.js';
 import { isSmtpConfigured, sendApplicationEmail } from './mailer.js';
 import { sendNotification } from './notifier.js';
 
-let activeCronTask = null;
-let activeIntervalHandle = null;
-let isCycleRunning = false;
-let currentStageText = 'Idle';
+// Per-user scheduler state map: Map<userId, { cronTask, intervalHandle, isRunning, stage }>
+const stateByUser = new Map();
+
+function getUserState(userId = getCurrentUserId()) {
+  let st = stateByUser.get(userId);
+  if (!st) {
+    st = { cronTask: null, intervalHandle: null, isRunning: false, stage: 'Idle' };
+    stateByUser.set(userId, st);
+  }
+  return st;
+}
 
 export function buildCronExpressionForConfig(cfg) {
   if (cfg.schedule_type === 'weekly_once') {
@@ -38,7 +46,6 @@ export function buildCronExpressionForConfig(cfg) {
   if (cfg.schedule_type === 'custom_cron') {
     return cron.validate(cfg.custom_cron) ? cfg.custom_cron : '0 9 * * 1,2,4,5';
   }
-  // continuous_24_7 handled via setInterval / minute cadence
   return null;
 }
 
@@ -67,7 +74,6 @@ function estimateNextRunIso(cfg) {
     const mins = Math.max(5, Number(cfg.interval_minutes) || 60);
     return new Date(now.getTime() + mins * 60 * 1000).toISOString();
   }
-  // Compute approximate next scheduled day at configured WIB (UTC+7) hour
   const targetDays = cfg.schedule_type === 'weekly_once'
     ? [Number(cfg.weekly_day ?? 1)]
     : (Array.isArray(cfg.weekly_days) && cfg.weekly_days.length ? cfg.weekly_days : [1, 2, 4, 5]);
@@ -75,7 +81,6 @@ function estimateNextRunIso(cfg) {
 
   for (let offset = 0; offset <= 7; offset++) {
     const probe = new Date(now.getTime() + offset * 24 * 60 * 60 * 1000);
-    // Convert probe to Jakarta time components
     const wibMs = probe.getTime() + 7 * 60 * 60 * 1000;
     const wibDate = new Date(wibMs);
     if (targetDays.includes(wibDate.getUTCDay())) {
@@ -96,12 +101,13 @@ function estimateNextRunIso(cfg) {
 }
 
 export function getSchedulerRuntimeStatus() {
+  const st = getUserState();
   const config = getAutomationConfig();
   const counts = getWeeklyAndDailyApplicationCounts();
   return {
     config,
-    isRunning: isCycleRunning,
-    currentStage: currentStageText,
+    isRunning: st.isRunning,
+    currentStage: st.stage,
     scheduleHuman: describeScheduleHuman(config),
     cronExpression: buildCronExpressionForConfig(config),
     smtpReady: isSmtpConfigured(),
@@ -120,19 +126,22 @@ function broadcastRuntime() {
   broadcastEvent('status', getSchedulerRuntimeStatus());
 }
 
-export function stopSchedulerTasks() {
-  if (activeCronTask) {
-    activeCronTask.stop();
-    activeCronTask = null;
+export function stopSchedulerTasks(userId = getCurrentUserId()) {
+  const st = getUserState(userId);
+  if (st.cronTask) {
+    st.cronTask.stop();
+    st.cronTask = null;
   }
-  if (activeIntervalHandle) {
-    clearInterval(activeIntervalHandle);
-    activeIntervalHandle = null;
+  if (st.intervalHandle) {
+    clearInterval(st.intervalHandle);
+    st.intervalHandle = null;
   }
 }
 
 export function syncSchedulerFromConfig() {
-  stopSchedulerTasks();
+  const userId = getCurrentUserId();
+  stopSchedulerTasks(userId);
+  const st = getUserState(userId);
   const cfg = getAutomationConfig();
 
   if (!cfg.enabled) {
@@ -146,20 +155,24 @@ export function syncSchedulerFromConfig() {
 
   if (cfg.schedule_type === 'continuous_24_7') {
     const mins = Math.max(5, Number(cfg.interval_minutes) || 60);
-    activeIntervalHandle = setInterval(() => {
-      runAutomationCycle({ trigger: 'scheduled_24_7' }).catch((err) => {
-        logActivity('scheduler', `Error siklus 24/7: ${err.message}`, 'error');
-      });
+    st.intervalHandle = setInterval(() => {
+      runWithUserContext(userId, () =>
+        runAutomationCycle({ trigger: 'scheduled_24_7' }).catch((err) => {
+          logActivity('scheduler', `Error siklus 24/7: ${err.message}`, 'error');
+        })
+      );
     }, mins * 60 * 1000);
-    logActivity('scheduler', `Bot 24/7 aktif — berjalan setiap ${mins} menit (${cfg.mode === 'auto_apply' ? 'Auto-Apply' : 'Mode Review'}).`, 'success');
+    logActivity('scheduler', `Bot 24/7 aktif — berjalan setiap ${mins} menit.`, 'success');
   } else {
     const expr = buildCronExpressionForConfig(cfg);
-    activeCronTask = cron.schedule(
+    st.cronTask = cron.schedule(
       expr,
       () => {
-        runAutomationCycle({ trigger: `scheduled_${cfg.schedule_type}` }).catch((err) => {
-          logActivity('scheduler', `Error siklus terjadwal: ${err.message}`, 'error');
-        });
+        runWithUserContext(userId, () =>
+          runAutomationCycle({ trigger: `scheduled_${cfg.schedule_type}` }).catch((err) => {
+            logActivity('scheduler', `Error siklus terjadwal: ${err.message}`, 'error');
+          })
+        );
       },
       { timezone: 'Asia/Jakarta' }
     );
@@ -344,11 +357,12 @@ function isCompanyOnCooldown(companyName, cooldownDays) {
 }
 
 export async function runAutomationCycle({ trigger = 'manual', skipSearch = false } = {}) {
-  if (isCycleRunning) {
+  const st = getUserState();
+  if (st.isRunning) {
     return { skipped: true, reason: 'Siklus pencarian sedang berjalan.' };
   }
 
-  isCycleRunning = true;
+  st.isRunning = true;
   const cfg = getAutomationConfig();
   const profile = getProfile();
   const summary = {
@@ -361,13 +375,13 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
   };
 
   try {
-    currentStageText = 'Memulai siklus pencarian kerja...';
+    st.stage = 'Memulai siklus pencarian kerja...';
     broadcastRuntime();
     logActivity('scheduler', `Memulai siklus bot (${trigger}) — mode: ${cfg.mode === 'auto_apply' ? 'Auto-Apply' : 'Review & Tinggal Kirim'}.`, 'info');
 
     // Step 1: Search live job sources
     if (!skipSearch) {
-      currentStageText = 'Mencari lowongan dari LinkedIn & job boards...';
+      st.stage = 'Mencari lowongan dari LinkedIn & job boards...';
       broadcastRuntime();
       const { jobs, sourceSummary } = await fetchAllEnabledJobSources({
         roles: profile.target_roles,
@@ -390,8 +404,6 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
     let remainingThisWeek = Math.max(0, cfg.weekly_quota - counts.sentThisWeek);
     let remainingToday = Math.max(0, cfg.daily_limit - counts.sentToday);
 
-    // Determine how many applications to process this cycle
-    // In weekly_quota mode (e.g. 4x/week), target ~1-2 per scheduled slot up to remaining quota
     const maxToProcess = Math.min(
       Math.max(1, remainingToday || 2),
       cfg.mode === 'auto_apply' ? Math.max(0, Math.min(remainingThisWeek, remainingToday)) : 3
@@ -432,9 +444,8 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
         continue;
       }
 
-      // Step 4: Discover HR Email
       if (cfg.auto_find_hr_email && !job.hr_email) {
-        currentStageText = `Mencari email HR ${job.company}...`;
+        st.stage = `Mencari email HR ${job.company}...`;
         broadcastRuntime();
         const hrInfo = await discoverHrEmailsForJob(job);
         db.prepare(`
@@ -457,8 +468,7 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
         }
       }
 
-      // Step 5: Tailor CV + Generate ATS PDF + Draft Email with AI
-      currentStageText = `Memoles CV dengan AI untuk ${job.title} @ ${job.company}...`;
+      st.stage = `Memoles CV dengan AI untuk ${job.title} @ ${job.company}...`;
       broadcastRuntime();
       const appRow = await createOrRefreshTailoredApplication(job.id);
       summary.tailoredCount++;
@@ -469,7 +479,6 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
         'success'
       );
 
-      // Step 6: Auto-Apply if enabled and all guardrails pass
       const allowedConfidence = new Set(['verified_jd', 'hunter_api', 'company_site', 'manual']);
       if (cfg.allow_mx_alias_fallback) allowedConfidence.add('mx_alias');
 
@@ -485,20 +494,20 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
         if (cfg.dry_run) {
           logActivity(
             'mailer',
-            `[DRY-RUN] Simulasi kirim lamaran ke ${appRow.hr_email} untuk ${job.title} @ ${job.company} (tidak mengirim email asli).`,
+            `[DRY-RUN] Simulasi kirim lamaran ke ${appRow.hr_email} untuk ${job.title} @ ${job.company}.`,
             'warn'
           );
           summary.queuedForReview++;
         } else if (!isSmtpConfigured()) {
           logActivity(
             'mailer',
-            `Auto-Apply tertunda untuk ${job.company}: SMTP belum dikonfigurasi. Draft tersimpan di tab Siap Kirim.`,
+            `Auto-Apply tertunda untuk ${job.company}: SMTP belum dikonfigurasi.`,
             'warn'
           );
           summary.queuedForReview++;
         } else {
           try {
-            currentStageText = `Mengirim email lamaran ke ${appRow.hr_email}...`;
+            st.stage = `Mengirim email lamaran ke ${appRow.hr_email}...`;
             broadcastRuntime();
             const attachPdfPath =
               appRow.use_original_pdf && profile.has_original_pdf
@@ -524,7 +533,7 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
             summary.sentCount++;
             logActivity(
               'mailer',
-              `Lamaran OTOMATIS terkirim ke ${appRow.hr_email} (${job.title} @ ${job.company}) dengan lampiran ${sendRes.attachedCv || 'CV PDF'}.`,
+              `Lamaran OTOMATIS terkirim ke ${appRow.hr_email} (${job.title} @ ${job.company}).`,
               'success'
             );
             await sendNotification(
@@ -559,8 +568,8 @@ export async function runAutomationCycle({ trigger = 'manual', skipSearch = fals
 
     return summary;
   } finally {
-    isCycleRunning = false;
-    currentStageText = 'Idle';
+    st.isRunning = false;
+    st.stage = 'Idle';
     broadcastRuntime();
     broadcastEvent('refresh', { summary });
   }
